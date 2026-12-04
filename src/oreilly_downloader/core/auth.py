@@ -12,7 +12,7 @@ from .browsers.exceptions import AutomationError
 from .utils import sync_browser_cookies
 
 init(autoreset=True)
-from .selectors import LoginSelectors, RegistrationSelectors
+from .selectors import AccessSelectors, LoginSelectors, RegistrationSelectors
 
 
 class IOtpHandler(ABC):
@@ -41,6 +41,7 @@ class AuthService:
         self.driver = resolve_browser_driver(browser)
         self.browser = self.driver
         self.otp_handler = otp_handler or ConsoleOtpHandler()
+        self.fresh_login_performed = False
 
     def is_logged_in(self) -> bool:
         try:
@@ -100,6 +101,7 @@ class AuthService:
 
             # Check for captchas or errors
             if self.is_logged_in():
+                self.fresh_login_performed = True
                 Logger.success("Successfully logged in!")
                 return True
             Logger.error("Authentication failed or CAPTCHA blocked.")
@@ -441,16 +443,35 @@ def _run_manual_login_fallback(auth: AuthService, panel_title: str, panel_lines:
     return False
 
 
+def has_subscription_wall(driver) -> bool:
+    """Returns True if the current page shows O'Reilly's 403 subscription paywall."""
+    if driver is None:
+        return False
+    with contextlib.suppress(AutomationError, WebDriverException, AttributeError, TypeError):
+        elements = driver.find_elements(AccessSelectors.SUBSCRIPTION_REQUIRED)
+        if isinstance(elements, (list, tuple)) and any(el.is_displayed() for el in elements):
+            return True
+    return False
+
+
 def acquire_ks_with_reauth(
     auth: AuthService,
     config: DownloaderConfig,
     session: requests.Session | None = None,
     reauth_handler: Callable[[], bool] | None = None,
+    allow_reauth_after_fresh_login: bool = False,
 ) -> str | None:
     """Acquires an active Kaltura Session (ks) token, logging out and re-authenticating once on failure."""
     ks = auth.get_ks()
     if ks:
         return ks
+
+    if not allow_reauth_after_fresh_login and getattr(auth, "fresh_login_performed", False) is True:
+        Logger.warning(
+            "Failed to acquire Kaltura session (ks) right after login "
+            "(account may lack an active subscription). Will rely on sniffer fallback."
+        )
+        return None
 
     Logger.warning(
         "Failed to acquire Kaltura session (ks). Session may be stale; logging out and re-authenticating..."

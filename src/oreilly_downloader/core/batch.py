@@ -13,6 +13,7 @@ from .auth import (
     HeadlessAutoLoginFailed,
     acquire_ks_with_reauth,
     authenticate_session,
+    has_subscription_wall,
 )
 from .browsers import BrowserFactory, IBrowser, Logger
 from .browsers.exceptions import AutomationError
@@ -217,7 +218,12 @@ class BatchProcessor:
                         context.scraper.course_title = ""
 
                     if index > 1 and not self.config.manual_login:
-                        ks = acquire_ks_with_reauth(auth, self.config, session=session)
+                        ks = acquire_ks_with_reauth(
+                            auth,
+                            self.config,
+                            session=session,
+                            allow_reauth_after_fresh_login=True,
+                        )
                         context.ks = ks
                         context.resolver.ks = ks
 
@@ -234,6 +240,11 @@ class BatchProcessor:
                                     time.sleep(2)
                         except (AutomationError, AttributeError, OSError) as nav_e:
                             Logger.debug(f"Pre-navigation in batch item failed: {nav_e}")
+
+                        if has_subscription_wall(driver):
+                            raise RuntimeError(
+                                "Access denied: O'Reilly subscription required or expired (403PurchasesMessage)."
+                            )
 
                         # Autodetect format
                         content_type = detect_content_type(url, session=session, driver=driver)

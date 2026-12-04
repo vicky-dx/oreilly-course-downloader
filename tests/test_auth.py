@@ -10,6 +10,7 @@ from oreilly_downloader.core.auth import (
     IOtpHandler,
     acquire_ks_with_reauth,
     authenticate_session,
+    has_subscription_wall,
 )
 from oreilly_downloader.core.config import DownloaderConfig
 
@@ -201,6 +202,70 @@ def test_orchestrator_reauthenticates_when_ks_fails_and_succeeds(tmp_path):
     mock_auth.logout.assert_called_once()
     assert auth_handler.call_count == 2
     assert mock_auth.get_ks.call_count == 2
+
+
+def test_acquire_ks_with_reauth_skips_double_login_after_fresh_login(mock_auth):
+    config = DownloaderConfig(url="https://learning.oreilly.com/course/test/123/")
+    mock_auth.fresh_login_performed = True
+    mock_auth.get_ks.return_value = None
+
+    ks = acquire_ks_with_reauth(mock_auth, config)
+
+    assert ks is None
+    mock_auth.logout.assert_not_called()
+    mock_auth.get_ks.assert_called_once()
+
+
+def test_has_subscription_wall_detects_403_message():
+    from oreilly_downloader.core.selectors import AccessSelectors
+
+    mock_driver = MagicMock()
+    paywall_el = MagicMock()
+    paywall_el.is_displayed.return_value = True
+    mock_driver.find_elements.return_value = [paywall_el]
+
+    assert has_subscription_wall(mock_driver) is True
+    mock_driver.find_elements.assert_called_once_with(AccessSelectors.SUBSCRIPTION_REQUIRED)
+
+    paywall_el.is_displayed.return_value = False
+    assert has_subscription_wall(mock_driver) is False
+    mock_driver.find_elements.return_value = []
+    assert has_subscription_wall(mock_driver) is False
+
+
+def test_orchestrator_aborts_when_subscription_wall_detected(tmp_path):
+    from oreilly_downloader.core.orchestrator import CourseOrchestrator
+
+    url = "https://learning.oreilly.com/library/view/-/9781803244884/"
+    config = DownloaderConfig(url=url, output_dir=str(tmp_path), headless=True)
+
+    mock_driver = MagicMock()
+    del mock_driver.driver
+    mock_driver.navigation.url = url
+    mock_driver.cookies.get_all.return_value = []
+    paywall_el = MagicMock()
+    paywall_el.is_displayed.return_value = True
+    mock_driver.find_elements.return_value = [paywall_el]
+
+    mock_bm = MagicMock()
+    mock_bm.start.return_value = mock_driver
+
+    mock_auth = MagicMock(spec=AuthService)
+    mock_auth.driver = mock_driver
+    mock_auth.fresh_login_performed = True
+    mock_auth.get_ks.return_value = None
+
+    with patch("oreilly_downloader.core.orchestrator.SanityUtils.get_ffmpeg_path", return_value="ffmpeg"):
+        orch = CourseOrchestrator(
+            config=config,
+            browser_factory_create=lambda **kw: mock_bm,
+            auth_service_cls=lambda d: mock_auth,
+            auth_handler=lambda d, a, c: True,
+        )
+        assert orch.execute() is False
+
+    mock_auth.logout.assert_not_called()
+
 
 
 

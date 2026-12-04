@@ -8,6 +8,7 @@ from .auth import (
     HeadlessAutoLoginFailed,
     acquire_ks_with_reauth,
     authenticate_session,
+    has_subscription_wall,
 )
 from .browsers import BrowserFactory, IBrowser, Logger
 from .browsers.exceptions import AutomationError
@@ -176,6 +177,13 @@ class CourseOrchestrator:
                             time.sleep(2)
                 except (AutomationError, AttributeError, OSError) as nav_e:
                     Logger.debug(f"Pre-navigation in CourseOrchestrator failed: {nav_e}")
+
+                if has_subscription_wall(driver):
+                    Logger.error(
+                        "Access denied: This account does not have an active O'Reilly subscription "
+                        "for this content (403PurchasesMessage)."
+                    )
+                    return False
 
                 dispatcher = StrategyDispatcher()
                 if self.config.epub:
