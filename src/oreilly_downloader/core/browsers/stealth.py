@@ -1,25 +1,27 @@
-from .logger import Logger
 import os
 import re
 import shutil
-from typing import Optional
-from colorama import Fore, init
+
 import undetected_chromedriver as uc  # type: ignore
-from .base import IBrowser
-from .profile_lock import CHROME_LOCK_FILES, ProfileLockCleaner
+from colorama import Fore, init
+from selenium.common.exceptions import WebDriverException
+
 from ..utils import SanityUtils
+from .base import IBrowser
+from .logger import Logger
+from .profile_lock import CHROME_LOCK_FILES, ProfileLockCleaner
 
 init(autoreset=True)
 
 
 class StealthChromeBrowser(IBrowser):
-    def __init__(self, headless=True, clean_session=False, browser_binary: Optional[str] = None):
+    def __init__(self, headless=True, clean_session=False, browser_binary: str | None = None):
         self.headless = headless
         self.clean_session = clean_session
         self.browser_binary = browser_binary
         self.driver = None
         self.raw_driver = None
-        self._profile_dir: Optional[str] = None
+        self._profile_dir: str | None = None
 
     def _get_options(self):
         opts = uc.ChromeOptions()
@@ -37,7 +39,7 @@ class StealthChromeBrowser(IBrowser):
     def _kill_zombie_chrome_processes(self, profile_dir: str):
         ProfileLockCleaner.kill_zombie_processes(profile_dir)
 
-    def _launch_uc(self, prof: str, resolved_binary: str, version_main: Optional[int] = None):
+    def _launch_uc(self, prof: str, resolved_binary: str, version_main: int | None = None):
         kwargs = {
             "options": self._get_options(),
             "user_data_dir": prof,
@@ -103,7 +105,7 @@ class StealthChromeBrowser(IBrowser):
                     self._clean_uc_cache()
                     try:
                         raw_driver = self._launch_uc(prof, resolved_binary, version_main=ver)
-                    except Exception as retry_e:
+                    except (WebDriverException, OSError, RuntimeError) as retry_e:
                         ProfileLockCleaner.kill_zombie_processes(prof)
                         ProfileLockCleaner.remove_lock_files(prof, CHROME_LOCK_FILES)
                         raise ProfileLockCleaner.format_browser_start_error(
@@ -114,7 +116,7 @@ class StealthChromeBrowser(IBrowser):
                             had_locking_pids=pre_existing_locks,
                         )
                 else:
-                    raise e
+                    raise
             else:
                 raise ProfileLockCleaner.format_browser_start_error(
                     e,
@@ -133,7 +135,7 @@ class StealthChromeBrowser(IBrowser):
         if getattr(self, "raw_driver", None):
             try:
                 self.raw_driver.quit()
-            except Exception as e:
+            except (WebDriverException, OSError, RuntimeError) as e:
                 Logger.debug(f"Error quitting Stealth Chrome driver: {e}")
             finally:
                 self.raw_driver = None
@@ -151,7 +153,7 @@ class StealthChromeBrowser(IBrowser):
                 if os.path.exists(uc_cache_dir):
                     try:
                         shutil.rmtree(uc_cache_dir, ignore_errors=True)
-                    except Exception as e:
+                    except OSError as e:
                         Logger.debug(f"Failed to remove uc cache directory: {e}")
-        except Exception as e:
+        except OSError as e:
             Logger.debug(f"Failed to clean undetected_chromedriver cache: {e}")

@@ -1,35 +1,34 @@
 import argparse
-import os
-import json
-import re
-from typing import Optional
-from colorama import init, Fore
 import builtins
+import contextlib
+import os
 import sys
 import traceback
+
+from colorama import Fore, init
+
+from .core.auth import (
+    AuthService,
+    HeadlessAutoLoginFailed,  # noqa: F401 (re-exported for tests)
+    authenticate_session,
+)
+from .core.browsers import BrowserFactory, Logger
+from .core.config import DownloaderConfig
+from .core.downloader import DownloaderService
+from .core.orchestrator import CourseOrchestrator
+from .core.vtt import VttProcessor
+
+init(autoreset=True)
+
+# Bind global print to our thread-safe and disk-logging Logger class
+builtins.print = Logger.print
+
 
 def _handle_unhandled_exception(exctype, value, tb):
     tb_lines = traceback.format_exception(exctype, value, tb)
     tb_text = "".join(tb_lines)
     Logger.error(f"\n💥 Critical error occurred:\n{tb_text}")
     sys.exit(1)
-
-init(autoreset=True)
-
-from .core.browsers import BrowserFactory, IBrowser, Logger
-from .core.auth import AuthService, authenticate_session, HeadlessAutoLoginFailed
-from .core.course_scraper import CourseStructureScraper
-from .core.media_resolver import MediaUrlResolver
-from .core.downloader import DownloaderService
-
-# Bind global print to our thread-safe and disk-logging Logger class
-builtins.print = Logger.print
-from .core.models import Course, Module, Lesson, Video, build_course
-from .core.utils import PathManager, SanityUtils, sync_browser_cookies
-from .core.strategies import ExecutionContext, StrategyDispatcher
-from .core.epub import BookDownloaderService
-from .core.config import DownloaderConfig
-from .core.orchestrator import CourseOrchestrator
 
 
 def _handle_authentication(
@@ -58,7 +57,7 @@ def _init_logging(debug: bool):
             Logger.enable_debug_logging("downloader.log")
             sys.excepthook = _handle_unhandled_exception
             Logger.info("Logging active. Detailed logs and errors will be saved to 'downloader.log'.")
-        except Exception as e:
+        except OSError as e:
             Logger.warning(f"Could not initialize log file: {e}")
 
 
@@ -153,11 +152,9 @@ class CustomArgumentParser(argparse.ArgumentParser):
 
 def main():
     if sys.platform.startswith('win'):
-        try:
+        with contextlib.suppress(AttributeError, ValueError, OSError):
             sys.stdout.reconfigure(encoding='utf-8')
             sys.stderr.reconfigure(encoding='utf-8')
-        except Exception:
-            pass
     import socket
     socket.setdefaulttimeout(30)
     
@@ -360,7 +357,7 @@ def main():
             Logger.error(f"{ve}")
             Logger.info("👉 Ensure the batch file contains valid O'Reilly URLs (lines starting with # or // are ignored).")
             sys.exit(1)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - top-level CLI error boundary
             Logger.error(f"Batch processing error: {e}")
             if config.debug:
                 traceback.print_exc()
@@ -373,7 +370,7 @@ def main():
         success = process_course(config)
         if not success:
             sys.exit(1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - top-level CLI error boundary
         Logger.error(f"Download execution failed: {e}")
         if config.debug:
             traceback.print_exc()

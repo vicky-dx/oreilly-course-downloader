@@ -1,18 +1,20 @@
-from typing import Optional, Dict, Type, List
+
+from typing import ClassVar
+
 from .base import IBrowser
-from .stealth import StealthChromeBrowser
-from .firefox import FirefoxBrowser
 from .chrome import ChromeBrowser
+from .firefox import FirefoxBrowser
+from .stealth import StealthChromeBrowser
 
 
 class BrowserFactory:
     """Extensible factory using the Registry pattern (Open/Closed Principle).
     New browser drivers can be registered dynamically without modifying this class.
     """
-    _registry: Dict[str, Type[IBrowser]] = {}
+    _registry: ClassVar[dict[str, type[IBrowser]]] = {}
 
     @classmethod
-    def register(cls, name: str, browser_cls: Type[IBrowser]) -> None:
+    def register(cls, name: str, browser_cls: type[IBrowser]) -> None:
         """Registers a browser driver implementation class under a given name."""
         cls._registry[name.strip().lower()] = browser_cls
 
@@ -22,7 +24,7 @@ class BrowserFactory:
         cls._registry.pop(name.strip().lower(), None)
 
     @classmethod
-    def get_registered_types(cls) -> List[str]:
+    def get_registered_types(cls) -> list[str]:
         """Returns the list of all currently registered browser types."""
         return list(cls._registry.keys())
 
@@ -32,7 +34,7 @@ class BrowserFactory:
         browser_type: str,
         headless: bool = True,
         clean_session: bool = False,
-        browser_binary: Optional[str] = None,
+        browser_binary: str | None = None,
     ) -> IBrowser:
         key = (browser_type or "").strip().lower()
         browser_cls = cls._registry.get(key)

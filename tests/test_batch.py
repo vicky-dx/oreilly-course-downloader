@@ -1,13 +1,14 @@
 import os
+from unittest.mock import MagicMock, call, patch
+
 import pytest
-from unittest.mock import MagicMock, patch, call
-from oreilly_downloader.core.config import DownloaderConfig
+
 from oreilly_downloader.core.batch import (
-    parse_batch_file,
-    detect_content_type,
     BatchProcessor,
-    BatchItemResult,
+    detect_content_type,
+    parse_batch_file,
 )
+from oreilly_downloader.core.config import DownloaderConfig
 
 
 def test_parse_batch_file_valid(tmp_path):
@@ -189,17 +190,17 @@ def test_batch_processor_single_browser_lifecycle(tmp_path):
     mock_bm.start.return_value = mock_driver
 
     with patch("oreilly_downloader.core.batch.BrowserFactory.create", return_value=mock_bm), \
-         patch("oreilly_downloader.core.batch.AuthService") as mock_auth_cls, \
+         patch("oreilly_downloader.core.batch.AuthService"), \
          patch("oreilly_downloader.core.batch.authenticate_session", return_value=True), \
          patch("oreilly_downloader.core.batch.CourseStructureScraper") as mock_scraper_cls, \
-         patch("oreilly_downloader.core.batch.MediaUrlResolver") as mock_resolver_cls, \
+         patch("oreilly_downloader.core.batch.MediaUrlResolver"), \
          patch("oreilly_downloader.core.batch.DownloaderService") as mock_dl_cls, \
          patch("oreilly_downloader.core.batch.BookDownloaderService") as mock_book_cls, \
          patch("oreilly_downloader.core.batch.detect_content_type") as mock_detect:
 
         mock_detect.side_effect = ["course", "book"]
 
-        mock_dl_instance = mock_dl_cls.return_value
+        _ = mock_dl_cls.return_value
         mock_book_instance = mock_book_cls.return_value
         mock_book_instance.download_book.return_value = True
         mock_scraper_instance = mock_scraper_cls.return_value
@@ -368,7 +369,7 @@ def test_resolve_batch_file_path_from_subdirectory(tmp_path, monkeypatch):
 
     monkeypatch.chdir(sub_dir)
 
-    from oreilly_downloader.core.batch import resolve_batch_file_path, parse_batch_file
+    from oreilly_downloader.core.batch import parse_batch_file, resolve_batch_file_path
     # Test resolving from subfolder using relative name
     resolved = resolve_batch_file_path("download-me.txt")
     assert os.path.isfile(resolved)

@@ -1,6 +1,16 @@
-from .selenium_adapter import SeleniumNavigation, SeleniumActions, SeleniumWait, SeleniumCookies
+import contextlib
+
+from selenium.common.exceptions import WebDriverException
+
 from .element import Element
 from .locator import Locator
+from .selenium_adapter import (
+    SeleniumActions,
+    SeleniumCookies,
+    SeleniumNavigation,
+    SeleniumWait,
+)
+
 
 class Browser:
     def __init__(self, raw_driver):
@@ -25,7 +35,5 @@ class Browser:
 
     def quit(self):
         if self.raw_driver:
-            try:
+            with contextlib.suppress(WebDriverException, OSError, RuntimeError):
                 self.raw_driver.quit()
-            except Exception:
-                pass

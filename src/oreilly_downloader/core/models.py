@@ -1,36 +1,36 @@
-from typing import List, Optional, Dict, Any
+from typing import Any
 
 
 class Video:
     def __init__(self, title: str, url: str):
         self.title: str = title
         self.url: str = url
-        self.m3u8_url: Optional[str] = None
-        self.transcript: Optional[str] = None
+        self.m3u8_url: str | None = None
+        self.transcript: str | None = None
 
 
 class Lesson:
-    def __init__(self, title: str, videos: Optional[List["Video"]] = None):
+    def __init__(self, title: str, videos: list["Video"] | None = None):
         self.title: str = title
-        self.videos: List["Video"] = videos or []
+        self.videos: list[Video] = videos or []
 
 
 class Module:
-    def __init__(self, title: str, lessons: Optional[List["Lesson"]] = None):
+    def __init__(self, title: str, lessons: list["Lesson"] | None = None):
         self.title: str = title
-        self.lessons: List["Lesson"] = lessons or []
+        self.lessons: list[Lesson] = lessons or []
 
 
 class Course:
     def __init__(
         self,
         title: str,
-        modules: Optional[List["Module"]] = None,
-        structure: Optional[Dict[str, Any]] = None,
+        modules: list["Module"] | None = None,
+        structure: dict[str, Any] | None = None,
     ):
         self.title: str = title
-        self.modules: List["Module"] = modules or []
-        self.structure: Dict[str, Any] = structure or {}
+        self.modules: list[Module] = modules or []
+        self.structure: dict[str, Any] = structure or {}
 
 
 def build_course(structure: dict, title: str = "OReilly Extracted Course") -> Course:

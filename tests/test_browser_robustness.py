@@ -1,5 +1,6 @@
 import os
 from unittest.mock import MagicMock, patch
+
 import pytest
 
 from oreilly_downloader.core.auth import HeadlessAutoLoginFailed
@@ -15,7 +16,6 @@ from oreilly_downloader.core.browsers.stealth import StealthChromeBrowser
 from oreilly_downloader.core.config import DownloaderConfig
 from oreilly_downloader.core.orchestrator import CourseOrchestrator
 from oreilly_downloader.core.utils import SanityUtils, ensure_headless_if_no_display
-
 
 # --- SanityUtils.has_display() combinations ---
 
@@ -158,9 +158,11 @@ def test_format_browser_start_error_no_display_headed(tmp_path):
 @pytest.mark.parametrize("browser_cls", [StealthChromeBrowser, ChromeBrowser, FirefoxBrowser])
 def test_headed_browser_without_display_fails_fast_with_clear_error(browser_cls):
     browser = browser_cls(headless=False)
-    with patch("oreilly_downloader.core.browsers.profile_lock.SanityUtils.has_display", return_value=False):
-        with pytest.raises(RuntimeError) as exc_info:
-            browser.start()
+    with (
+        patch("oreilly_downloader.core.browsers.profile_lock.SanityUtils.has_display", return_value=False),
+        pytest.raises(RuntimeError) as exc_info,
+    ):
+        browser.start()
     assert "no graphical display" in str(exc_info.value).lower()
     assert "--headless" in str(exc_info.value)
 

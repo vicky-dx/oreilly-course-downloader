@@ -1,11 +1,12 @@
-import os
-import sys
+from unittest.mock import patch
+
 import pytest
-from unittest.mock import patch, MagicMock
-from oreilly_downloader.core.browsers.factory import BrowserFactory
-from oreilly_downloader.core.browsers.stealth import StealthChromeBrowser
+
 from oreilly_downloader.core.browsers.chrome import ChromeBrowser
+from oreilly_downloader.core.browsers.factory import BrowserFactory
 from oreilly_downloader.core.browsers.firefox import FirefoxBrowser
+from oreilly_downloader.core.browsers.stealth import StealthChromeBrowser
+
 
 def test_browser_factory_passes_browser_binary():
     stealth = BrowserFactory.create("stealth", headless=True, browser_binary="/path/to/chrome")

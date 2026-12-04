@@ -1,10 +1,15 @@
-import os
 import json
-import pytest
-from unittest.mock import MagicMock, patch
-from oreilly_downloader.core.downloader import DownloaderService, DlqReporter, TranscriptSaver
+import os
+from unittest.mock import MagicMock
+
 from oreilly_downloader.core.config import DownloaderConfig, DownloadOptions
-from oreilly_downloader.core.models import Course, Module, Lesson, Video
+from oreilly_downloader.core.downloader import (
+    DlqReporter,
+    DownloaderService,
+    TranscriptSaver,
+)
+from oreilly_downloader.core.models import Course, Lesson, Module, Video
+
 
 def test_download_course_success(tmp_path):
     # 1. Setup temporary course output directory

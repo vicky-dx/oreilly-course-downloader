@@ -1,7 +1,8 @@
-import pytest
 from unittest.mock import MagicMock, patch
+
+from oreilly_downloader.cli import HeadlessAutoLoginFailed, process_course
 from oreilly_downloader.core.config import DownloaderConfig
-from oreilly_downloader.cli import process_course, HeadlessAutoLoginFailed
+
 
 def test_headless_to_headed_retry_on_login_failure():
     # 1. Prepare configuration
@@ -26,7 +27,7 @@ def test_headless_to_headed_retry_on_login_failure():
     
     # 3. Patch dependencies
     with patch("oreilly_downloader.cli.BrowserFactory.create", mock_create), \
-         patch("oreilly_downloader.cli.AuthService") as mock_auth_cls, \
+         patch("oreilly_downloader.cli.AuthService"), \
          patch("oreilly_downloader.cli._handle_authentication") as mock_handle_auth, \
          patch("oreilly_downloader.core.orchestrator.SanityUtils.has_display", return_value=True):
         
@@ -85,8 +86,10 @@ def test_course_orchestrator_direct_execution():
 
 
 
-from oreilly_downloader.core.downloader import DownloaderService
 import os
+
+from oreilly_downloader.core.downloader import DownloaderService
+
 
 @patch("time.sleep")
 def test_download_video_retry_success(mock_sleep, tmp_path):

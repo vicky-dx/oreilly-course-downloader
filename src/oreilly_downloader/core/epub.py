@@ -1,45 +1,46 @@
-from .browsers import Logger
+import concurrent.futures
+import contextlib
 import os
 import re
-import json
 import shutil
 import zipfile
-import requests
-import concurrent.futures
-from html import escape
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
-from xml.sax.saxutils import escape as xml_escape
+from typing import Any
 from xml.etree import ElementTree
-from typing import Optional, Dict, Any, List
-from colorama import Fore, init
+from xml.sax.saxutils import escape as xml_escape
+
+import requests
+from colorama import init
 from tqdm import tqdm
-from .utils import SanityUtils
+
+from .browsers import Logger
+from .library_templates import (
+    LIBRARY_BAT_LAUNCHER_TEMPLATE,
+    LIBRARY_INDEX_HTML_TEMPLATE,
+    LIBRARY_SERVE_PY_TEMPLATE,
+    LIBRARY_SH_LAUNCHER_TEMPLATE,
+    ORM_ICONS_CSS_TEMPLATE,
+)
 from .templates import (
     FONT_FACES_TEMPLATE,
     FORMATTING_OVERRIDES,
-    WEB_VIEWER_HTML_TEMPLATE
+    WEB_VIEWER_HTML_TEMPLATE,
 )
-from .library_templates import (
-    ORM_ICONS_CSS_TEMPLATE,
-    LIBRARY_INDEX_HTML_TEMPLATE,
-    LIBRARY_SERVE_PY_TEMPLATE,
-    LIBRARY_BAT_LAUNCHER_TEMPLATE,
-    LIBRARY_SH_LAUNCHER_TEMPLATE
-)
+from .utils import SanityUtils
 
 init(autoreset=True)
 
 
 class _XHTMLSerializer(HTMLParser):
-    VOID_ELEMENTS = {
+    VOID_ELEMENTS = (
         "area", "base", "br", "col", "embed", "hr", "img", "input",
         "link", "meta", "param", "source", "track", "wbr",
-    }
+    )
 
     def __init__(self):
         super().__init__(convert_charrefs=False)
-        self.parts: List[str] = []
+        self.parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs):
         rendered_attrs = "".join(
@@ -80,7 +81,7 @@ class BookDownloaderService:
     def __init__(self, output_dir: str = "downloads"):
         self.output_dir = output_dir
 
-    def extract_isbn(self, url: str) -> Optional[str]:
+    def extract_isbn(self, url: str) -> str | None:
         """Extracts the ISBN (10-13 digits) from the book URL."""
         if not isinstance(url, str):
             return None
@@ -148,7 +149,7 @@ class BookDownloaderService:
 
         return '<?xml version="1.0" encoding="utf-8"?>\n' + normalized
 
-    def _get_asset_destination(self, temp_dir: str, full_path: str) -> Optional[str]:
+    def _get_asset_destination(self, temp_dir: str, full_path: str) -> str | None:
         """Resolve an API asset path without allowing it to escape temp_dir."""
         if not isinstance(full_path, str) or not full_path.strip():
             return None
@@ -197,7 +198,7 @@ class BookDownloaderService:
                     content = self.fix_mojibake(content)
 
                     # For HTML files: rewrite urls and wrap in XHTML if needed
-                    if lower_dest_path.endswith('.html') or lower_dest_path.endswith('.xhtml'):
+                    if lower_dest_path.endswith(('.html', '.xhtml')):
                         content = content.replace(f"/api/v2/epubs/urn:orm:book:{isbn}/files/", "")
                         content = self._normalize_xhtml(content)
                         
@@ -221,7 +222,7 @@ class BookDownloaderService:
                                         override_content = f.read()
                                     Logger.success(f"Found and applied custom CSS override from: {path}")
                                     break
-                                except Exception as ce:
+                                except OSError as ce:
                                     Logger.warning(f"Failed to read CSS override file {path}: {ce}")
                         
                         content = FONT_FACES_TEMPLATE + content + "\n" + override_content + "\n" + FORMATTING_OVERRIDES
@@ -251,14 +252,14 @@ class BookDownloaderService:
                 return True
             else:
                 return False
-        except Exception:
+        except (requests.RequestException, OSError, ValueError):
             return False
 
     def download_book(
         self,
         config_or_url: Any,
         session: requests.Session,
-        output_dir: Optional[str] = None,
+        output_dir: str | None = None,
     ) -> bool:
         """Downloads the complete O'Reilly book assets and packages them into an EPUB file (ISP compatible)."""
         if isinstance(config_or_url, str):
@@ -280,14 +281,14 @@ class BookDownloaderService:
         
         # 1. Fetch book metadata
         meta_url = f"https://learning.oreilly.com/api/v2/epubs/urn:orm:book:{isbn}/"
-        Logger.info(f"Fetching book metadata...")
+        Logger.info("Fetching book metadata...")
         try:
             meta_resp = session.get(meta_url, timeout=15)
             if meta_resp.status_code != 200:
                 Logger.error(f" O'Reilly API returned status {meta_resp.status_code} for metadata. Are you authenticated?")
                 return False
             meta_data = meta_resp.json()
-        except Exception as e:
+        except (requests.RequestException, ValueError) as e:
             Logger.error(f" Failed to fetch book metadata: {e}")
             return False
 
@@ -320,14 +321,14 @@ class BookDownloaderService:
         
         # 2. Fetch files list
         files_url = f"https://learning.oreilly.com/api/v2/epubs/urn:orm:book:{isbn}/files/?limit=1000"
-        Logger.info(f"Fetching book file structure...")
+        Logger.info("Fetching book file structure...")
         try:
             files_resp = session.get(files_url, timeout=15)
             if files_resp.status_code != 200:
                 Logger.error(f" O'Reilly API returned status {files_resp.status_code} for files list.")
                 return False
             files_data = files_resp.json()
-        except Exception as e:
+        except (requests.RequestException, ValueError) as e:
             Logger.error(f" Failed to fetch book file structure: {e}")
             return False
 
@@ -350,7 +351,7 @@ class BookDownloaderService:
         max_workers = getattr(config, "max_workers", 5)
         Logger.info(f"Downloading book assets concurrently (using {max_workers} workers)...")
 
-        def _download_task(asset: Dict[str, Any]) -> Dict[str, Any]:
+        def _download_task(asset: dict[str, Any]) -> dict[str, Any]:
             full_path = asset.get("full_path")
             download_url = asset.get("url")
             dest_path = self._get_asset_destination(temp_dir, full_path)
@@ -471,7 +472,7 @@ class BookDownloaderService:
                             import importlib.resources
                             ref = importlib.resources.files("oreilly_downloader.core.resources.templates").joinpath("override_v1.css")
                             override_css_content = ref.read_text(encoding="utf-8")
-                        except Exception:
+                        except (OSError, ModuleNotFoundError):
                             override_css_content = "/* Custom CSS overrides for book web viewer */\n"
 
                         with open(override_css_path, "w", encoding="utf-8") as f:
@@ -495,7 +496,7 @@ class BookDownloaderService:
                                         css_content += f"/* Source: {os.path.basename(css_file)} */\n" + f.read() + "\n"
                                 with open(epub_css_path, "w", encoding="utf-8") as f:
                                     f.write(css_content)
-                            except Exception:
+                            except OSError:
                                 with open(epub_css_path, "w", encoding="utf-8") as f:
                                     f.write("/* Fallback placeholder stylesheet */\n")
                         else:
@@ -524,21 +525,19 @@ class BookDownloaderService:
                     with open(lib_sh_path, "w", encoding="utf-8") as f:
                         f.write(LIBRARY_SH_LAUNCHER_TEMPLATE)
                         
-                    try:
+                    with contextlib.suppress(OSError):
                         os.chmod(lib_sh_path, 0o755)
                         os.chmod(lib_serve_path, 0o755)
-                    except Exception:
-                        pass
 
                     Logger.success(f"Successfully created interactive web viewer assets under: {book_assets_dir}")
                     Logger.success(f"Unified Library Dashboard created/updated at: {library_dir}")
                     Logger.success(f"Run '{os.path.join(library_dir, 'start_library.bat')}' (Windows) or './start_library.sh' (Mac/Linux) to view all your books!")
-                except Exception as wve:
+                except OSError as wve:
                     Logger.warning(f"Warning: Could not update interactive web viewer folder: {wve}")
                     Logger.warning("Please close any open start_viewer.bat console window and try again.")
 
             return True
-        except Exception as e:
+        except (OSError, zipfile.BadZipFile, ValueError) as e:
             Logger.error(f" Failed to package EPUB file: {e}")
             return False
         finally:

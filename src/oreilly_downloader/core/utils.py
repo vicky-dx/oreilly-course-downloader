@@ -1,7 +1,9 @@
-import re
 import os
+import re
 import shutil
-from typing import Optional
+
+from selenium.common.exceptions import WebDriverException
+
 
 class SanityUtils:
     @staticmethod
@@ -28,7 +30,7 @@ class SanityUtils:
         return name if name else "unnamed"
 
     @staticmethod
-    def get_ffmpeg_path() -> Optional[str]:
+    def get_ffmpeg_path() -> str | None:
         # 1. Check system PATH
         path = shutil.which("ffmpeg")
         if path:
@@ -55,7 +57,7 @@ class SanityUtils:
         return None
 
     @staticmethod
-    def get_chrome_path(custom_path: Optional[str] = None) -> Optional[str]:
+    def get_chrome_path(custom_path: str | None = None) -> str | None:
         """Resolves a valid Chrome/Chromium executable path."""
         # 1. Check explicit custom path
         if custom_path:
@@ -132,7 +134,7 @@ class SanityUtils:
         return None
 
     @staticmethod
-    def get_firefox_path(custom_path: Optional[str] = None) -> Optional[str]:
+    def get_firefox_path(custom_path: str | None = None) -> str | None:
         """Resolves a valid Firefox executable path."""
         if custom_path:
             if os.path.exists(custom_path):
@@ -193,7 +195,7 @@ class PathManager:
         return os.path.join(base_dir, SanityUtils.sanitize_filename(course_title))
 
     @staticmethod
-    def get_profile_dir(profile_name: str, base_dir: Optional[str] = None) -> str:
+    def get_profile_dir(profile_name: str, base_dir: str | None = None) -> str:
         if base_dir:
             return os.path.join(base_dir, profile_name)
         return os.path.join(os.getcwd(), profile_name)
@@ -232,7 +234,7 @@ def sync_browser_cookies(driver, session) -> None:
 
         for cookie in cookies:
             session.cookies.set(cookie["name"], cookie["value"])
-    except Exception as ce:
+    except (AttributeError, KeyError, TypeError, WebDriverException) as ce:
         from .browsers import Logger
         Logger.warning(f"Failed to copy cookies from browser: {ce}")
 

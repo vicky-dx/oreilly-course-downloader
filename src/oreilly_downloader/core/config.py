@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass
@@ -7,7 +6,7 @@ class BrowserConfig:
     """Browser execution settings (Interface Segregation Principle)."""
     browser_type: str = "stealth"
     headless: bool = False
-    browser_binary: Optional[str] = None
+    browser_binary: str | None = None
 
 
 @dataclass
@@ -23,11 +22,11 @@ class DownloadOptions:
 @dataclass
 class AuthConfig:
     """Authentication settings and credentials (Interface Segregation Principle)."""
-    email: Optional[str] = None
-    password: Optional[str] = None
+    email: str | None = None
+    password: str | None = None
     manual_login: bool = False
     auto_signup: bool = False
-    base_email: Optional[str] = None
+    base_email: str | None = None
 
 
 @dataclass
@@ -43,9 +42,9 @@ class DownloaderConfig:
     """Unified configuration composed of modular sub-configs (ISP).
     Maintains full backwards compatibility with flattened constructor parameters.
     """
-    url: Optional[str] = None
-    email: Optional[str] = None
-    password: Optional[str] = None
+    url: str | None = None
+    email: str | None = None
+    password: str | None = None
     browser_type: str = "stealth"
     headless: bool = False
     transcripts_only: bool = False
@@ -56,10 +55,10 @@ class DownloaderConfig:
     epub: bool = False
     web_viewer: bool = False
     auto_signup: bool = False
-    base_email: Optional[str] = None
+    base_email: str | None = None
     resolution: str = "best"
-    browser_binary: Optional[str] = None
-    batch_file: Optional[str] = None
+    browser_binary: str | None = None
+    batch_file: str | None = None
     cooling_period: int = 5
     debug: bool = False
 

@@ -1,8 +1,8 @@
 import os
-import shutil
-import pytest
 from unittest.mock import patch
-from oreilly_downloader.core.utils import SanityUtils, PathManager
+
+from oreilly_downloader.core.utils import PathManager, SanityUtils
+
 
 def test_sanitize_filename():
     # Test stripping illegal Windows characters and trailing characters

@@ -1,9 +1,13 @@
-from abc import ABC, abstractmethod
-from .browsers import Logger
-import os
+import contextlib
 import time
-from typing import Optional
-from colorama import init, Fore, Style
+from abc import ABC, abstractmethod
+
+from colorama import Fore, init
+from selenium.common.exceptions import WebDriverException
+
+from .browsers import Logger
+from .browsers.exceptions import AutomationError
+
 init(autoreset=True)
 from .selectors import LoginSelectors, RegistrationSelectors
 
@@ -13,12 +17,10 @@ class IOtpHandler(ABC):
     @abstractmethod
     def prompt_otp(self) -> str:
         """Prompts the user for the 6-digit OTP verification code."""
-        pass
 
     @abstractmethod
     def prompt_manual_login(self) -> None:
         """Prompts the user to press Enter after completing manual login in browser."""
-        pass
 
 
 class ConsoleOtpHandler(IOtpHandler):
@@ -31,7 +33,7 @@ class ConsoleOtpHandler(IOtpHandler):
 
 
 class AuthService:
-    def __init__(self, browser, otp_handler: Optional[IOtpHandler] = None):
+    def __init__(self, browser, otp_handler: IOtpHandler | None = None):
         from .utils import resolve_browser_driver
         self.driver = resolve_browser_driver(browser)
         self.browser = self.driver
@@ -48,12 +50,8 @@ class AuthService:
 
             # Secondary heuristic: if a sign-in button still visibly exists, not logged in
             sign_in_btns = self.driver.find_elements(LoginSelectors.SIGN_IN_BUTTONS)
-            if sign_in_btns and any(btn.is_displayed() for btn in sign_in_btns):
-                return False
-
-            # If we stayed on /home/ and no login button is visible, we are logged in
-            return True
-        except Exception:
+            return not (sign_in_btns and any(btn.is_displayed() for btn in sign_in_btns))
+        except (AutomationError, WebDriverException, AttributeError):
             return False
 
     def login(self, email: str, password: str, skip_precheck: bool = False) -> bool:
@@ -74,7 +72,7 @@ class AuthService:
             try:
                 continue_btn.click()
                 Logger.info("Continue clicked")
-            except Exception:
+            except (AutomationError, WebDriverException):
                 self.driver.actions.execute_js("arguments[0].click();", continue_btn)
                 Logger.info("Continue clicked using JS")
 
@@ -91,7 +89,7 @@ class AuthService:
             try:
                 signin_btn.click()
                 Logger.info("Sign In clicked")
-            except Exception:
+            except (AutomationError, WebDriverException):
                 self.driver.actions.execute_js("arguments[0].click();", signin_btn)
                 Logger.info("Sign In clicked using JS")
 
@@ -104,11 +102,11 @@ class AuthService:
             Logger.error("Authentication failed or CAPTCHA blocked.")
             return False
 
-        except Exception as e:
+        except (AutomationError, WebDriverException, ValueError, OSError) as e:
             Logger.error(f"Login failed: {e}")
             return False
 
-    def get_ks(self) -> Optional[str]:
+    def get_ks(self) -> str | None:
         """Fetches the active Kaltura Session (ks) token from the browser cookie or API."""
         try:
             self.driver.actions.set_script_timeout(15)
@@ -121,7 +119,7 @@ class AuthService:
             """
             ks = self.driver.actions.execute_async_js(script)
             return ks
-        except Exception as e:
+        except (AutomationError, WebDriverException) as e:
             Logger.error(f" Failed to extract Kaltura session (ks): {e}")
             return None
 
@@ -163,7 +161,7 @@ class AuthService:
             if not terms_checkbox.is_selected():
                 try:
                     terms_checkbox.click()
-                except Exception:
+                except (AutomationError, WebDriverException):
                     self.driver.actions.execute_js("arguments[0].click();", terms_checkbox)
                     
             # Click submit button
@@ -172,12 +170,10 @@ class AuthService:
                 RegistrationSelectors.SUBMIT_BTN_CSS,
                 RegistrationSelectors.SUBMIT_BTN_XPATH
             ]:
-                try:
+                with contextlib.suppress(AutomationError, WebDriverException):
                     submit_btn = self.driver.wait.for_visible(self.driver.find_element(selector), 5)
                     if submit_btn:
                         break
-                except Exception:
-                    pass
                     
             if not submit_btn:
                 # Fallback to finding button inside form
@@ -185,7 +181,7 @@ class AuthService:
                 
             try:
                 submit_btn.click()
-            except Exception:
+            except (AutomationError, WebDriverException):
                 self.driver.actions.execute_js("arguments[0].click();", submit_btn)
                 
             Logger.info("⏳ Form submitted. Waiting for the OTP Verification page to load...")
@@ -218,35 +214,33 @@ class AuthService:
             time.sleep(10)
             
             # Verify login status
-            if self.is_logged_in():
-                return True
-                
-            return False
+            return bool(self.is_logged_in())
             
-        except Exception as e:
+        except (AutomationError, WebDriverException, ValueError, OSError) as e:
             Logger.error(f" Registration failed: {e}")
             return False
 
 class HeadlessAutoLoginFailed(Exception):
     """Raised when auto-login (session restore) fails in headless mode, triggering a headed retry."""
-    pass
 
 # Import at end to prevent circular imports
-from .gmail_trick import GmailTrickState, get_dot_variation
-from .config import DownloaderConfig
 import random
 import string
 
+from .config import DownloaderConfig
+from .gmail_trick import GmailTrickState, get_dot_variation
+
+
 class IdentityGenerator:
     """Generates realistic user names and strong passwords (Single Responsibility Principle)."""
-    FIRST_NAMES = [
+    FIRST_NAMES = (
         "John", "Jane", "Robert", "Emily", "Michael", "Sarah", "David",
         "Jessica", "James", "Karen", "Thomas", "Lisa", "Charles", "Sandra"
-    ]
-    LAST_NAMES = [
+    )
+    LAST_NAMES = (
         "Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller",
         "Davis", "Rodriguez", "Martinez", "Hernandez", "Lopez", "Gonzalez", "Wilson"
-    ]
+    )
 
     @classmethod
     def generate_name(cls) -> tuple[str, str]:
@@ -355,7 +349,7 @@ def authenticate_session(
                         f"📅 Expires:  {expires_at}",
                         ""
                     ] + lines
-        except Exception as e:
+        except (OSError, ValueError, KeyError) as e:
             Logger.debug(f"Failed to retrieve active trial details for manual login: {e}")
 
         _run_manual_login_fallback(auth, "MANUAL LOGIN MODE ACTIVE", lines)
@@ -410,7 +404,7 @@ def authenticate_session(
                         return True
         except HeadlessAutoLoginFailed:
             raise
-        except Exception as e:
+        except (OSError, ValueError, KeyError, AutomationError, WebDriverException) as e:
             Logger.debug(f"Failed during standard trial restore verification: {e}")
  
         Logger.error("Error: You are NOT logged in.")

@@ -1,23 +1,27 @@
+import copy
 import os
 import re
-import copy
-import json
 import time
-import requests
 from dataclasses import dataclass
-from typing import Optional, List, Dict, Any
+from typing import Any
+
+import requests
 from colorama import Fore
 
+from .auth import AuthService, HeadlessAutoLoginFailed, authenticate_session
 from .browsers import BrowserFactory, IBrowser, Logger
-from .auth import AuthService, authenticate_session, HeadlessAutoLoginFailed
+from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
 from .course_scraper import CourseStructureScraper
-from .media_resolver import MediaUrlResolver
 from .downloader import DownloaderService
 from .epub import BookDownloaderService
-from .models import Course, Module, Lesson, Video, build_course
-from .utils import PathManager, SanityUtils, sync_browser_cookies, ensure_headless_if_no_display
+from .media_resolver import MediaUrlResolver
 from .strategies import ExecutionContext, StrategyDispatcher
+from .utils import (
+    SanityUtils,
+    ensure_headless_if_no_display,
+    sync_browser_cookies,
+)
 
 
 def resolve_batch_file_path(file_path: str) -> str:
@@ -78,17 +82,17 @@ def resolve_batch_file_path(file_path: str) -> str:
     return file_path
 
 
-def parse_batch_file(file_path: str) -> List[str]:
+def parse_batch_file(file_path: str) -> list[str]:
     """Reads a text file of URLs, stripping comments (# and //) and blank lines."""
     resolved_path = resolve_batch_file_path(file_path)
     if not os.path.isfile(resolved_path):
         raise FileNotFoundError(f"Batch file not found: {file_path}")
 
-    urls: List[str] = []
+    urls: list[str] = []
     with open(resolved_path, "r", encoding="utf-8") as f:
         for line in f:
             cleaned = line.strip()
-            if not cleaned or cleaned.startswith("#") or cleaned.startswith("//"):
+            if not cleaned or cleaned.startswith(("#", "//")):
                 continue
             urls.append(cleaned)
 
@@ -100,8 +104,8 @@ def parse_batch_file(file_path: str) -> List[str]:
 
 def detect_content_type(
     url: str,
-    session: Optional[requests.Session] = None,
-    driver: Optional[Any] = None,
+    session: requests.Session | None = None,
+    driver: Any | None = None,
 ) -> str:
     """Autodetects whether an O'Reilly URL points to a 'course', 'audiobook', or 'book'.
     Delegates dynamically to registered ContentStrategy implementations (OCP).
@@ -115,20 +119,20 @@ class BatchItemResult:
     url: str
     content_type: str
     success: bool
-    title: Optional[str] = None
-    error_message: Optional[str] = None
+    title: str | None = None
+    error_message: str | None = None
 
 
 class BatchProcessor:
-    def __init__(self, config: DownloaderConfig, batch_file_path: Optional[str] = None):
+    def __init__(self, config: DownloaderConfig, batch_file_path: str | None = None):
         self.config = config
         self.batch_file_path = batch_file_path or config.batch_file
         if not self.batch_file_path:
             raise ValueError("No batch file path provided.")
         self.urls = parse_batch_file(self.batch_file_path)
-        self.results: List[BatchItemResult] = []
+        self.results: list[BatchItemResult] = []
 
-    def run(self) -> List[BatchItemResult]:
+    def run(self) -> list[BatchItemResult]:
         clean_session = self.config.auto_signup
 
         if not ensure_headless_if_no_display(self.config):
@@ -211,11 +215,14 @@ class BatchProcessor:
                         # Navigate driver to target URL if not already there, so DOM header and contentIcon are loaded
                         try:
                             current_url = getattr(getattr(driver, "navigation", None), "url", "") or ""
-                            if isinstance(current_url, str) and current_url.startswith(("http://", "https://")):
-                                if current_url.rstrip("/") != url.rstrip("/"):
+                            if (
+                                isinstance(current_url, str)
+                                and current_url.startswith(("http://", "https://"))
+                                and current_url.rstrip("/") != url.rstrip("/")
+                            ):
                                     driver.navigation.to(url)
                                     time.sleep(2)
-                        except Exception as nav_e:
+                        except (AutomationError, AttributeError, OSError) as nav_e:
                             Logger.debug(f"Pre-navigation in batch item failed: {nav_e}")
 
                         # Autodetect format
@@ -243,7 +250,7 @@ class BatchProcessor:
                         ))
                         Logger.success(f"Item [{index}/{total}] completed successfully!")
 
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - isolate batch item failure so remaining URLs continue
                         Logger.error(f"Error processing item [{index}/{total}] ({url}): {e}")
                         self.results.append(BatchItemResult(
                             url=url,

@@ -1,11 +1,13 @@
 import os
-import shutil
 import zipfile
-import pytest
+from unittest.mock import MagicMock
 from xml.etree import ElementTree
-from unittest.mock import MagicMock, patch
+
+import pytest
+
 from oreilly_downloader.core.config import DownloaderConfig
 from oreilly_downloader.core.epub import BookDownloaderService
+
 
 def test_downloader_config_epub_default():
     config = DownloaderConfig(
