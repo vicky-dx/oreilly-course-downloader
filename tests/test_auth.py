@@ -267,5 +267,19 @@ def test_orchestrator_aborts_when_subscription_wall_detected(tmp_path):
     mock_auth.logout.assert_not_called()
 
 
+def test_acquire_ks_with_reauth_skips_logout_when_no_credentials(mock_auth, tmp_path):
+    config = DownloaderConfig(
+        url="https://learning.oreilly.com/library/view/-/9781803244884/",
+        output_dir=str(tmp_path),
+    )
+    mock_auth.get_ks.return_value = None
+
+    ks = acquire_ks_with_reauth(mock_auth, config)
+
+    assert ks is None
+    mock_auth.logout.assert_not_called()
+    mock_auth.get_ks.assert_called_once()
+
+
 
 

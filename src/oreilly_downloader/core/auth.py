@@ -454,6 +454,18 @@ def has_subscription_wall(driver) -> bool:
     return False
 
 
+def can_reauthenticate(config: DownloaderConfig) -> bool:
+    """Returns True if credentials or an active cached trial exist for automatic re-login."""
+    if config.email and config.password:
+        return True
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        state = GmailTrickState(config.output_dir)
+        base_email = config.base_email if config.auto_signup else None
+        if state.get_active_valid_trial(base_email):
+            return True
+    return False
+
+
 def acquire_ks_with_reauth(
     auth: AuthService,
     config: DownloaderConfig,
@@ -473,6 +485,13 @@ def acquire_ks_with_reauth(
         )
         return None
 
+    if reauth_handler is None and not can_reauthenticate(config):
+        Logger.warning(
+            "Failed to acquire Kaltura session (ks) and no credentials or active cached trial "
+            "are available for automatic re-login. Keeping current session and relying on fallback."
+        )
+        return None
+
     Logger.warning(
         "Failed to acquire Kaltura session (ks). Session may be stale; logging out and re-authenticating..."
     )
@@ -480,6 +499,8 @@ def acquire_ks_with_reauth(
 
     reauthenticated = reauth_handler() if reauth_handler is not None else authenticate_session(auth, config)
     if not reauthenticated:
+        if session is not None:
+            session.cookies.clear()
         Logger.warning("Re-authentication failed. Will rely on sniffer fallback.")
         return None
 

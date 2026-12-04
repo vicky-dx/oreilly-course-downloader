@@ -34,6 +34,7 @@ class CourseOrchestrator:
         self.config = config
         self._browser_factory_create = browser_factory_create or BrowserFactory.create
         self._auth_service_cls = auth_service_cls or AuthService
+        self._has_custom_auth_handler = auth_handler is not None
         self._auth_handler = auth_handler or (lambda driver, auth, cfg: authenticate_session(auth, cfg))
 
     def execute(self) -> bool:
@@ -130,11 +131,16 @@ class CourseOrchestrator:
                 ks = None
                 if not self.config.manual_login and not self.config.epub:
                     Logger.info("Extracting active Kaltura Session (ks) token...")
+                    reauth_cb = (
+                        (lambda d=driver, a=auth: self._auth_handler(d, a, self.config))
+                        if self._has_custom_auth_handler
+                        else None
+                    )
                     ks = acquire_ks_with_reauth(
                         auth,
                         self.config,
                         session=session,
-                        reauth_handler=lambda d=driver, a=auth: self._auth_handler(d, a, self.config),
+                        reauth_handler=reauth_cb,
                     )
                     if ks:
                         Logger.success(f"Session acquired: {ks[:20]}...")

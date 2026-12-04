@@ -183,6 +183,8 @@ def test_batch_processor_single_browser_lifecycle(tmp_path):
         url=None,
         output_dir=str(tmp_path),
         cooling_period=0,
+        email="user@example.com",
+        password="secret",
     )
 
     mock_bm = MagicMock()
@@ -270,6 +272,8 @@ def test_batch_processor_fault_tolerance(tmp_path):
         url=None,
         output_dir=str(tmp_path),
         cooling_period=0,
+        email="user@example.com",
+        password="secret",
     )
 
     mock_bm = MagicMock()
@@ -428,6 +432,8 @@ def test_batch_processor_refreshes_expired_ks_between_items(tmp_path):
         url=None,
         output_dir=str(tmp_path),
         cooling_period=0,
+        email="user@example.com",
+        password="secret",
     )
 
     mock_bm = MagicMock()
