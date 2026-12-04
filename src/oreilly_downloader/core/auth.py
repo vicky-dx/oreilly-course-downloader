@@ -1,12 +1,15 @@
 import contextlib
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
+import requests
 from colorama import Fore, init
 from selenium.common.exceptions import WebDriverException
 
 from .browsers import Logger
 from .browsers.exceptions import AutomationError
+from .utils import sync_browser_cookies
 
 init(autoreset=True)
 from .selectors import LoginSelectors, RegistrationSelectors
@@ -105,6 +108,18 @@ class AuthService:
         except (AutomationError, WebDriverException, ValueError, OSError) as e:
             Logger.error(f"Login failed: {e}")
             return False
+
+    def logout(self) -> None:
+        """Logs out of O'Reilly and clears browser cookies to discard stale sessions."""
+        Logger.info("Logging out and clearing stale session cookies...")
+        with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
+            self.driver.navigation.to("https://learning.oreilly.com/accounts/logout/")
+        with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
+            cookie_mgr = getattr(self.driver, "cookies", None)
+            if cookie_mgr is not None and hasattr(cookie_mgr, "clear"):
+                cookie_mgr.clear()
+            elif hasattr(self.driver, "delete_all_cookies"):
+                self.driver.delete_all_cookies()
 
     def get_ks(self) -> str | None:
         """Fetches the active Kaltura Session (ks) token from the browser cookie or API."""
@@ -424,4 +439,35 @@ def _run_manual_login_fallback(auth: AuthService, panel_title: str, panel_lines:
         return True
     Logger.error(" Warning: Could not detect logged-in state.")
     return False
+
+
+def acquire_ks_with_reauth(
+    auth: AuthService,
+    config: DownloaderConfig,
+    session: requests.Session | None = None,
+    reauth_handler: Callable[[], bool] | None = None,
+) -> str | None:
+    """Acquires an active Kaltura Session (ks) token, logging out and re-authenticating once on failure."""
+    ks = auth.get_ks()
+    if ks:
+        return ks
+
+    Logger.warning(
+        "Failed to acquire Kaltura session (ks). Session may be stale; logging out and re-authenticating..."
+    )
+    auth.logout()
+
+    reauthenticated = reauth_handler() if reauth_handler is not None else authenticate_session(auth, config)
+    if not reauthenticated:
+        Logger.warning("Re-authentication failed. Will rely on sniffer fallback.")
+        return None
+
+    if session is not None:
+        session.cookies.clear()
+        sync_browser_cookies(getattr(auth, "driver", None), session)
+
+    ks = auth.get_ks()
+    if not ks:
+        Logger.warning("Failed to acquire Kaltura session (ks) after re-login. Will rely on sniffer fallback.")
+    return ks
 

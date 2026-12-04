@@ -416,4 +416,49 @@ def test_cli_user_friendly_error_when_batch_file_empty(tmp_path):
     assert "No valid URLs found" in mock_log_error.call_args[0][0]
 
 
+def test_batch_processor_refreshes_expired_ks_between_items(tmp_path):
+    batch_file = tmp_path / "urls.txt"
+    batch_file.write_text(
+        "https://learning.oreilly.com/course/course-1/\n"
+        "https://learning.oreilly.com/course/course-2/\n",
+        encoding="utf-8",
+    )
+
+    config = DownloaderConfig(
+        url=None,
+        output_dir=str(tmp_path),
+        cooling_period=0,
+    )
+
+    mock_bm = MagicMock()
+    mock_driver = MagicMock()
+    mock_driver.cookies.get_all.return_value = [{"name": "sessionid", "value": "fresh"}]
+    mock_bm.start.return_value = mock_driver
+
+    with patch("oreilly_downloader.core.batch.BrowserFactory.create", return_value=mock_bm), \
+         patch("oreilly_downloader.core.batch.AuthService") as mock_auth_cls, \
+         patch("oreilly_downloader.core.auth.authenticate_session", return_value=True) as mock_reauth, \
+         patch("oreilly_downloader.core.batch.authenticate_session", return_value=True), \
+         patch("oreilly_downloader.core.batch.detect_content_type", return_value="course"), \
+         patch("oreilly_downloader.core.batch.CourseStructureScraper") as mock_scraper_cls, \
+         patch("oreilly_downloader.core.batch.MediaUrlResolver") as mock_resolver_cls, \
+         patch("oreilly_downloader.core.batch.DownloaderService"):
+
+        mock_auth = mock_auth_cls.return_value
+        mock_auth.driver = mock_driver
+        # Item 1 gets initial ks; Item 2 sees expired ks (None), re-auths, and gets fresh ks
+        mock_auth.get_ks.side_effect = ["ks-initial", None, "ks-refreshed"]
+        mock_scraper_cls.return_value.extract_course_structure.return_value = {"Chapter 1": {}}
+
+        processor = BatchProcessor(config, batch_file_path=str(batch_file))
+        results = processor.run()
+
+        assert len(results) == 2
+        assert all(r.success for r in results)
+        mock_auth.logout.assert_called_once()
+        mock_reauth.assert_called_once()
+        assert mock_resolver_cls.return_value.ks == "ks-refreshed"
+
+
+
 

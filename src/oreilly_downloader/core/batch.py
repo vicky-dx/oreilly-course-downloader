@@ -8,7 +8,12 @@ from typing import Any
 import requests
 from colorama import Fore
 
-from .auth import AuthService, HeadlessAutoLoginFailed, authenticate_session
+from .auth import (
+    AuthService,
+    HeadlessAutoLoginFailed,
+    acquire_ks_with_reauth,
+    authenticate_session,
+)
 from .browsers import BrowserFactory, IBrowser, Logger
 from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
@@ -177,7 +182,7 @@ class BatchProcessor:
                 ks = None
                 if not self.config.manual_login:
                     Logger.info("Extracting active Kaltura Session (ks) token for batch...")
-                    ks = auth.get_ks()
+                    ks = acquire_ks_with_reauth(auth, self.config, session=session)
 
                 # Pre-flight FFmpeg check
                 ffmpeg_path = SanityUtils.get_ffmpeg_path() or "ffmpeg"
@@ -210,6 +215,11 @@ class BatchProcessor:
                     item_title = None
                     if hasattr(context.scraper, "course_title"):
                         context.scraper.course_title = ""
+
+                    if index > 1 and not self.config.manual_login:
+                        ks = acquire_ks_with_reauth(auth, self.config, session=session)
+                        context.ks = ks
+                        context.resolver.ks = ks
 
                     try:
                         # Navigate driver to target URL if not already there, so DOM header and contentIcon are loaded

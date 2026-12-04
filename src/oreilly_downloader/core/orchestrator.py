@@ -3,7 +3,12 @@ from collections.abc import Callable
 import requests
 from colorama import Fore
 
-from .auth import AuthService, HeadlessAutoLoginFailed, authenticate_session
+from .auth import (
+    AuthService,
+    HeadlessAutoLoginFailed,
+    acquire_ks_with_reauth,
+    authenticate_session,
+)
 from .browsers import BrowserFactory, IBrowser, Logger
 from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
@@ -124,11 +129,14 @@ class CourseOrchestrator:
                 ks = None
                 if not self.config.manual_login and not self.config.epub:
                     Logger.info("Extracting active Kaltura Session (ks) token...")
-                    ks = auth.get_ks()
+                    ks = acquire_ks_with_reauth(
+                        auth,
+                        self.config,
+                        session=session,
+                        reauth_handler=lambda d=driver, a=auth: self._auth_handler(d, a, self.config),
+                    )
                     if ks:
                         Logger.success(f"Session acquired: {ks[:20]}...")
-                    else:
-                        Logger.warning("Failed to acquire Kaltura session (ks). Will rely on sniffer fallback.")
 
                 # Pre-flight check for FFmpeg dependency if downloads are required
                 ffmpeg_path = SanityUtils.get_ffmpeg_path() or "ffmpeg"
