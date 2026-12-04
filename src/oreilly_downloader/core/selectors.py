@@ -45,3 +45,7 @@ class AudiobookSelectors:
     ICON_LABEL = Locator.css("div[data-testid='contentIcon'] span.orm-IconLabel-label")
     ICON_TITLE = Locator.css("div[data-testid='contentIcon'] span.orm-Icon-title")
     TITLE_HEADER = Locator.css("h1[data-datadog-id='ucv-title-header']")
+
+
+class AccessSelectors:
+    SUBSCRIPTION_REQUIRED = Locator.css("[data-testid='403PurchasesMessage']")

@@ -3,7 +3,13 @@ from collections.abc import Callable
 import requests
 from colorama import Fore
 
-from .auth import AuthService, HeadlessAutoLoginFailed, authenticate_session
+from .auth import (
+    AuthService,
+    HeadlessAutoLoginFailed,
+    acquire_ks_with_reauth,
+    authenticate_session,
+    has_subscription_wall,
+)
 from .browsers import BrowserFactory, IBrowser, Logger
 from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
@@ -28,6 +34,7 @@ class CourseOrchestrator:
         self.config = config
         self._browser_factory_create = browser_factory_create or BrowserFactory.create
         self._auth_service_cls = auth_service_cls or AuthService
+        self._has_custom_auth_handler = auth_handler is not None
         self._auth_handler = auth_handler or (lambda driver, auth, cfg: authenticate_session(auth, cfg))
 
     def execute(self) -> bool:
@@ -124,11 +131,19 @@ class CourseOrchestrator:
                 ks = None
                 if not self.config.manual_login and not self.config.epub:
                     Logger.info("Extracting active Kaltura Session (ks) token...")
-                    ks = auth.get_ks()
+                    reauth_cb = (
+                        (lambda d=driver, a=auth: self._auth_handler(d, a, self.config))
+                        if self._has_custom_auth_handler
+                        else None
+                    )
+                    ks = acquire_ks_with_reauth(
+                        auth,
+                        self.config,
+                        session=session,
+                        reauth_handler=reauth_cb,
+                    )
                     if ks:
                         Logger.success(f"Session acquired: {ks[:20]}...")
-                    else:
-                        Logger.warning("Failed to acquire Kaltura session (ks). Will rely on sniffer fallback.")
 
                 # Pre-flight check for FFmpeg dependency if downloads are required
                 ffmpeg_path = SanityUtils.get_ffmpeg_path() or "ffmpeg"
@@ -168,6 +183,13 @@ class CourseOrchestrator:
                             time.sleep(2)
                 except (AutomationError, AttributeError, OSError) as nav_e:
                     Logger.debug(f"Pre-navigation in CourseOrchestrator failed: {nav_e}")
+
+                if has_subscription_wall(driver):
+                    Logger.error(
+                        "Access denied: This account does not have an active O'Reilly subscription "
+                        "for this content (403PurchasesMessage)."
+                    )
+                    return False
 
                 dispatcher = StrategyDispatcher()
                 if self.config.epub:

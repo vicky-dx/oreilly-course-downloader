@@ -8,7 +8,13 @@ from typing import Any
 import requests
 from colorama import Fore
 
-from .auth import AuthService, HeadlessAutoLoginFailed, authenticate_session
+from .auth import (
+    AuthService,
+    HeadlessAutoLoginFailed,
+    acquire_ks_with_reauth,
+    authenticate_session,
+    has_subscription_wall,
+)
 from .browsers import BrowserFactory, IBrowser, Logger
 from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
@@ -177,7 +183,7 @@ class BatchProcessor:
                 ks = None
                 if not self.config.manual_login:
                     Logger.info("Extracting active Kaltura Session (ks) token for batch...")
-                    ks = auth.get_ks()
+                    ks = acquire_ks_with_reauth(auth, self.config, session=session)
 
                 # Pre-flight FFmpeg check
                 ffmpeg_path = SanityUtils.get_ffmpeg_path() or "ffmpeg"
@@ -211,6 +217,16 @@ class BatchProcessor:
                     if hasattr(context.scraper, "course_title"):
                         context.scraper.course_title = ""
 
+                    if index > 1 and not self.config.manual_login:
+                        ks = acquire_ks_with_reauth(
+                            auth,
+                            self.config,
+                            session=session,
+                            allow_reauth_after_fresh_login=True,
+                        )
+                        context.ks = ks
+                        context.resolver.ks = ks
+
                     try:
                         # Navigate driver to target URL if not already there, so DOM header and contentIcon are loaded
                         try:
@@ -224,6 +240,11 @@ class BatchProcessor:
                                     time.sleep(2)
                         except (AutomationError, AttributeError, OSError) as nav_e:
                             Logger.debug(f"Pre-navigation in batch item failed: {nav_e}")
+
+                        if has_subscription_wall(driver):
+                            raise RuntimeError(
+                                "Access denied: O'Reilly subscription required or expired (403PurchasesMessage)."
+                            )
 
                         # Autodetect format
                         content_type = detect_content_type(url, session=session, driver=driver)

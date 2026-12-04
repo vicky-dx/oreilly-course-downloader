@@ -1,15 +1,18 @@
 import contextlib
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
+import requests
 from colorama import Fore, init
 from selenium.common.exceptions import WebDriverException
 
 from .browsers import Logger
 from .browsers.exceptions import AutomationError
+from .utils import sync_browser_cookies
 
 init(autoreset=True)
-from .selectors import LoginSelectors, RegistrationSelectors
+from .selectors import AccessSelectors, LoginSelectors, RegistrationSelectors
 
 
 class IOtpHandler(ABC):
@@ -38,6 +41,7 @@ class AuthService:
         self.driver = resolve_browser_driver(browser)
         self.browser = self.driver
         self.otp_handler = otp_handler or ConsoleOtpHandler()
+        self.fresh_login_performed = False
 
     def is_logged_in(self) -> bool:
         try:
@@ -97,6 +101,7 @@ class AuthService:
 
             # Check for captchas or errors
             if self.is_logged_in():
+                self.fresh_login_performed = True
                 Logger.success("Successfully logged in!")
                 return True
             Logger.error("Authentication failed or CAPTCHA blocked.")
@@ -105,6 +110,18 @@ class AuthService:
         except (AutomationError, WebDriverException, ValueError, OSError) as e:
             Logger.error(f"Login failed: {e}")
             return False
+
+    def logout(self) -> None:
+        """Logs out of O'Reilly and clears browser cookies to discard stale sessions."""
+        Logger.info("Logging out and clearing stale session cookies...")
+        with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
+            self.driver.navigation.to("https://learning.oreilly.com/accounts/logout/")
+        with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
+            cookie_mgr = getattr(self.driver, "cookies", None)
+            if cookie_mgr is not None and hasattr(cookie_mgr, "clear"):
+                cookie_mgr.clear()
+            elif hasattr(self.driver, "delete_all_cookies"):
+                self.driver.delete_all_cookies()
 
     def get_ks(self) -> str | None:
         """Fetches the active Kaltura Session (ks) token from the browser cookie or API."""
@@ -424,4 +441,75 @@ def _run_manual_login_fallback(auth: AuthService, panel_title: str, panel_lines:
         return True
     Logger.error(" Warning: Could not detect logged-in state.")
     return False
+
+
+def has_subscription_wall(driver) -> bool:
+    """Returns True if the current page shows O'Reilly's 403 subscription paywall."""
+    if driver is None:
+        return False
+    with contextlib.suppress(AutomationError, WebDriverException, AttributeError, TypeError):
+        elements = driver.find_elements(AccessSelectors.SUBSCRIPTION_REQUIRED)
+        if isinstance(elements, (list, tuple)) and any(el.is_displayed() for el in elements):
+            return True
+    return False
+
+
+def can_reauthenticate(config: DownloaderConfig) -> bool:
+    """Returns True if credentials or an active cached trial exist for automatic re-login."""
+    if config.email and config.password:
+        return True
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        state = GmailTrickState(config.output_dir)
+        base_email = config.base_email if config.auto_signup else None
+        if state.get_active_valid_trial(base_email):
+            return True
+    return False
+
+
+def acquire_ks_with_reauth(
+    auth: AuthService,
+    config: DownloaderConfig,
+    session: requests.Session | None = None,
+    reauth_handler: Callable[[], bool] | None = None,
+    allow_reauth_after_fresh_login: bool = False,
+) -> str | None:
+    """Acquires an active Kaltura Session (ks) token, logging out and re-authenticating once on failure."""
+    ks = auth.get_ks()
+    if ks:
+        return ks
+
+    if not allow_reauth_after_fresh_login and getattr(auth, "fresh_login_performed", False) is True:
+        Logger.warning(
+            "Failed to acquire Kaltura session (ks) right after login "
+            "(account may lack an active subscription). Will rely on sniffer fallback."
+        )
+        return None
+
+    if reauth_handler is None and not can_reauthenticate(config):
+        Logger.warning(
+            "Failed to acquire Kaltura session (ks) and no credentials or active cached trial "
+            "are available for automatic re-login. Keeping current session and relying on fallback."
+        )
+        return None
+
+    Logger.warning(
+        "Failed to acquire Kaltura session (ks). Session may be stale; logging out and re-authenticating..."
+    )
+    auth.logout()
+
+    reauthenticated = reauth_handler() if reauth_handler is not None else authenticate_session(auth, config)
+    if not reauthenticated:
+        if session is not None:
+            session.cookies.clear()
+        Logger.warning("Re-authentication failed. Will rely on sniffer fallback.")
+        return None
+
+    if session is not None:
+        session.cookies.clear()
+        sync_browser_cookies(getattr(auth, "driver", None), session)
+
+    ks = auth.get_ks()
+    if not ks:
+        Logger.warning("Failed to acquire Kaltura session (ks) after re-login. Will rely on sniffer fallback.")
+    return ks
 
