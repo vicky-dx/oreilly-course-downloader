@@ -1,7 +1,11 @@
-import pytest
 from unittest.mock import MagicMock, patch
+
 from oreilly_downloader.core.auth import AuthService
-from oreilly_downloader.core.selectors import LoginSelectors, RegistrationSelectors, AudiobookSelectors
+from oreilly_downloader.core.selectors import (
+    AudiobookSelectors,
+    LoginSelectors,
+    RegistrationSelectors,
+)
 
 
 def test_audiobook_selectors_attributes():

@@ -1,25 +1,25 @@
-from .browsers import Logger
 import re
+
 import requests
-from typing import List, Dict, Optional
-from colorama import Fore
+
+from .browsers import Logger
 
 
 class VttProcessor:
     @staticmethod
-    def download_vtt(url: str) -> Optional[str]:
+    def download_vtt(url: str) -> str | None:
         Logger.info(f"📥 Downloading VTT file from: {url}")
         try:
             response = requests.get(url)
             response.raise_for_status()
             Logger.success(f" Downloaded {len(response.content)} bytes")
             return response.text
-        except Exception as e:
+        except requests.RequestException as e:
             Logger.error(f" Error: {e}")
             return None
 
     @staticmethod
-    def parse_vtt(vtt_content: str) -> List[Dict[str, str]]:
+    def parse_vtt(vtt_content: str) -> list[dict[str, str]]:
         Logger.info("Parsing VTT file...")
         lines = vtt_content.split("\n")
         captions = []
@@ -61,7 +61,7 @@ class VttProcessor:
         return captions
 
     @staticmethod
-    def format_transcript(captions: List[Dict[str, str]], event_name: str) -> str:
+    def format_transcript(captions: list[dict[str, str]], event_name: str) -> str:
         Logger.info("Formatting transcript...")
 
         transcript = f"{event_name}\n"

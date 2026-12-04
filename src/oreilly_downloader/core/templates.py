@@ -1,5 +1,6 @@
 import importlib.resources
 
+
 def _load(filename: str) -> str:
     ref = importlib.resources.files("oreilly_downloader.core.resources.templates").joinpath(filename)
     return ref.read_text(encoding="utf-8")

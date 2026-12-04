@@ -1,5 +1,6 @@
 from oreilly_downloader.core.config import DownloaderConfig
 
+
 def test_downloader_config_defaults():
     config = DownloaderConfig(
         url="https://learning.oreilly.com/course/test-course/123/",
@@ -28,7 +29,12 @@ def test_downloader_config_with_custom_binary_and_output():
 
 
 def test_downloader_config_modular_sub_configs():
-    from oreilly_downloader.core.config import BrowserConfig, DownloadOptions, AuthConfig, ContentOptions
+    from oreilly_downloader.core.config import (
+        AuthConfig,
+        BrowserConfig,
+        ContentOptions,
+        DownloadOptions,
+    )
 
     config = DownloaderConfig(
         url="https://learning.oreilly.com/course/test-course/123/",

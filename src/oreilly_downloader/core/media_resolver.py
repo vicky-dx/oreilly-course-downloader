@@ -1,16 +1,20 @@
-from .browsers import Logger
-import time
+import contextlib
 import re
+import time
+
 import requests
-from typing import Optional
-from colorama import init, Fore
+from colorama import init
+from selenium.common.exceptions import WebDriverException
+
+from .browsers import Logger
+from .browsers.exceptions import AutomationError
 from .selectors import ExtractorSelectors
 
 init(autoreset=True)
 
 
 class MediaUrlResolver:
-    def __init__(self, browser, ks: Optional[str] = None):
+    def __init__(self, browser, ks: str | None = None):
         from .utils import resolve_browser_driver
         self.driver = resolve_browser_driver(browser)
         self.browser = self.driver
@@ -22,8 +26,8 @@ class MediaUrlResolver:
         })
         
         # Configure automatic HTTP retries with exponential backoff
-        from urllib3.util import Retry
         from requests.adapters import HTTPAdapter
+        from urllib3.util import Retry
         
         retry_strategy = Retry(
             total=3,
@@ -38,7 +42,7 @@ class MediaUrlResolver:
         from .utils import sync_browser_cookies
         sync_browser_cookies(self.driver, self.session)
 
-    def _extract_video_id(self, video_url: str) -> Optional[str]:
+    def _extract_video_id(self, video_url: str) -> str | None:
         """Extracts the unique O'Reilly videoclip ID from the URL (e.g. 9781663754035-a00004)."""
         # Matches ISBN followed by a hyphen and chapter code (e.g. 9781663754035-a00004 or 9781663754035-chapter1)
         match = re.search(r'\b(978\d{10})-[a-zA-Z0-9_-]+', video_url)
@@ -50,7 +54,7 @@ class MediaUrlResolver:
             return match.group(0)
         return None
 
-    def _resolve_via_api(self, video_id: str) -> Optional[str]:
+    def _resolve_via_api(self, video_id: str) -> str | None:
         """Resolves the .m3u8 stream URL using direct API fetches to O'Reilly and Kaltura."""
         if not self.ks:
             return None
@@ -64,7 +68,7 @@ class MediaUrlResolver:
                 try:
                     for cookie in self.driver.cookies.get_all():
                         self.session.cookies.set(cookie['name'], cookie['value'])
-                except Exception as e:
+                except (AutomationError, WebDriverException, KeyError, TypeError, AttributeError) as e:
                     Logger.warning(f" Failed to fetch cookies from driver: {e}")
 
             clip_resp = self.session.get(clip_url, timeout=15)
@@ -77,7 +81,7 @@ class MediaUrlResolver:
                     for cookie in self.driver.cookies.get_all():
                         self.session.cookies.set(cookie['name'], cookie['value'])
                     clip_resp = self.session.get(clip_url, timeout=15)
-                except Exception as e:
+                except (AutomationError, WebDriverException, requests.RequestException, KeyError, TypeError, AttributeError) as e:
                     Logger.error(f" Failed to refresh cookies from driver: {e}")
 
             if clip_resp.status_code != 200:
@@ -98,8 +102,7 @@ class MediaUrlResolver:
                         # Format timestamp (e.g., "00:00:00.519" -> "00:00" or "00:12:34")
                         parts = begin.split(".")
                         time_str = parts[0] if parts else "00:00:00"
-                        if time_str.startswith("00:"):
-                            time_str = time_str[3:]
+                        time_str = time_str.removeprefix("00:")
                         
                         text = line.get("text", "").strip()
                         if text:
@@ -107,12 +110,12 @@ class MediaUrlResolver:
                     
                     if formatted_lines:
                         self.cached_transcripts[video_id] = "\n\n".join(formatted_lines)
-                except Exception as te:
+                except (KeyError, TypeError, ValueError, AttributeError) as te:
                     Logger.warning(f"   Failed to parse API transcript: {te}")
 
             entry_id = clip_data.get("kaltura_entry_id")
             if not entry_id:
-                Logger.warning(f" O'Reilly API response missing kaltura_entry_id")
+                Logger.warning(" O'Reilly API response missing kaltura_entry_id")
                 return None
 
             # 2. Query Kaltura getPlaybackContext API
@@ -161,20 +164,18 @@ class MediaUrlResolver:
             if url_source and url_source.get("url"):
                 return _append_ks(url_source.get("url"))
 
-            Logger.warning(f" No HLS or URL streams found in Kaltura PlaybackContext")
+            Logger.warning(" No HLS or URL streams found in Kaltura PlaybackContext")
             return None
-        except Exception as e:
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AutomationError) as e:
             Logger.warning(f" Direct API resolution failed: {e}")
             return None
 
-    def _resolve_via_sniffer(self, video_url: str, timeout: int = 45) -> Optional[str]:
+    def _resolve_via_sniffer(self, video_url: str, timeout: int = 45) -> str | None:
         """Resolves the .m3u8 stream URL using the Selenium network sniffer fallback."""
         try:
             # Clear performance entries before navigating
-            try:
+            with contextlib.suppress(AutomationError, WebDriverException):
                 self.driver.actions.execute_js("performance.clearResourceTimings();")
-            except Exception:
-                pass
 
             self.driver.navigation.to(video_url)
             self.driver.wait.for_present(self.driver.find_element(ExtractorSelectors.BODY), 15)
@@ -202,20 +203,17 @@ class MediaUrlResolver:
                 
                 iframes = self.driver.find_elements(ExtractorSelectors.IFRAMES)
                 for iframe in iframes:
-                    try:
-                        with self.driver.navigation.frame(iframe):
-                            iframe_links = self.driver.actions.execute_js(script)
-                            if iframe_links:
-                                for link in iframe_links:
-                                    urls.add(link)
-                    except Exception:
-                        pass
+                    with contextlib.suppress(AutomationError, WebDriverException), self.driver.navigation.frame(iframe):
+                        iframe_links = self.driver.actions.execute_js(script)
+                        if iframe_links:
+                            for link in iframe_links:
+                                urls.add(link)
                 if urls:
                     url_list = list(urls)
                     return url_list[0]
                 time.sleep(2)
             return None
-        except Exception as e:
+        except (AutomationError, WebDriverException, OSError) as e:
             Logger.error(f" Sniffer fallback failed: {e}")
             return None
 
@@ -279,11 +277,11 @@ class MediaUrlResolver:
             Logger.warning(f"Requested resolution {target_resolution} not found. Falling back to nearest: {closest_stream[0]}p")
             return closest_stream[1]
 
-        except Exception as e:
+        except (requests.RequestException, ValueError, TypeError) as e:
             Logger.warning(f"Resolution selection failed, falling back to master stream: {e}")
             return master_url
 
-    def resolve_m3u8_url(self, video_url: str, timeout: int = 45, resolution: str = "best") -> Optional[str]:
+    def resolve_m3u8_url(self, video_url: str, timeout: int = 45, resolution: str = "best") -> str | None:
         """Tries fast API-based resolution first, then falls back to Selenium sniffer."""
         video_id = self._extract_video_id(video_url)
         m3u8_url = None
@@ -291,11 +289,11 @@ class MediaUrlResolver:
             Logger.info(f"Attempting fast API-based stream resolution for {video_id}...")
             m3u8_url = self._resolve_via_api(video_id)
             if m3u8_url:
-                Logger.success(f"Stream resolved via API!")
+                Logger.success("Stream resolved via API!")
         
         if not m3u8_url:
             if video_id and self.ks:
-                Logger.warning(f"Fast API resolution failed. Falling back to slow browser sniffer...")
+                Logger.warning("Fast API resolution failed. Falling back to slow browser sniffer...")
             else:
                 Logger.info(f"Stream ID not recognized. Initiating browser sniffer (waiting up to {timeout}s)...")
             m3u8_url = self._resolve_via_sniffer(video_url, timeout)

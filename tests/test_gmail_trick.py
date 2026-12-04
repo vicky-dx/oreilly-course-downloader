@@ -1,7 +1,5 @@
-import os
-import json
-import pytest
-from oreilly_downloader.core.gmail_trick import get_dot_variation, GmailTrickState
+from oreilly_downloader.core.gmail_trick import GmailTrickState, get_dot_variation
+
 
 def test_get_dot_variation():
     # Normal case: length 4 -> 3 spots -> 8 variations

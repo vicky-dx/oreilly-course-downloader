@@ -1,22 +1,24 @@
 import os
-from typing import Optional
+
 from selenium import webdriver
-from webdriver_manager.chrome import ChromeDriverManager
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.service import Service
+from webdriver_manager.chrome import ChromeDriverManager
+
+from ..utils import SanityUtils
 from .base import IBrowser
 from .logger import Logger
 from .profile_lock import CHROME_LOCK_FILES, ProfileLockCleaner
-from ..utils import SanityUtils
 
 
 class ChromeBrowser(IBrowser):
-    def __init__(self, headless=True, clean_session=False, browser_binary: Optional[str] = None):
+    def __init__(self, headless=True, clean_session=False, browser_binary: str | None = None):
         self.headless = headless
         self.clean_session = clean_session
         self.browser_binary = browser_binary
         self.driver = None
         self.raw_driver = None
-        self._profile_dir: Optional[str] = None
+        self._profile_dir: str | None = None
 
     def start(self):
         ProfileLockCleaner.assert_display_available(self.headless, "Chrome")
@@ -50,7 +52,7 @@ class ChromeBrowser(IBrowser):
 
         try:
             raw_driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=opts)
-        except Exception as e:
+        except (WebDriverException, OSError, RuntimeError) as e:
             ProfileLockCleaner.kill_zombie_processes(prof)
             ProfileLockCleaner.remove_lock_files(prof, CHROME_LOCK_FILES)
             raise ProfileLockCleaner.format_browser_start_error(
@@ -69,7 +71,7 @@ class ChromeBrowser(IBrowser):
         if getattr(self, "raw_driver", None):
             try:
                 self.raw_driver.quit()
-            except Exception as e:
+            except (WebDriverException, OSError, RuntimeError) as e:
                 Logger.debug(f"Error quitting Chrome driver: {e}")
             finally:
                 self.raw_driver = None

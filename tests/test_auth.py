@@ -1,14 +1,17 @@
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
+
 from oreilly_downloader.core.auth import (
-    authenticate_session,
-    HeadlessAutoLoginFailed,
     AuthService,
+    ConsoleOtpHandler,
+    HeadlessAutoLoginFailed,
     IdentityGenerator,
     IOtpHandler,
-    ConsoleOtpHandler,
+    authenticate_session,
 )
 from oreilly_downloader.core.config import DownloaderConfig
+
 
 @pytest.fixture
 def mock_auth():

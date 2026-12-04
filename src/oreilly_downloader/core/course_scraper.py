@@ -1,8 +1,12 @@
-from .browsers import Logger
+import contextlib
 import time
-from typing import Optional
-from .selectors import ExtractorSelectors
+
+from selenium.common.exceptions import WebDriverException
+
+from .browsers import Logger
+from .browsers.exceptions import AutomationError
 from .media_resolver import MediaUrlResolver
+from .selectors import ExtractorSelectors
 
 
 class CourseStructureScraper:
@@ -11,7 +15,7 @@ class CourseStructureScraper:
         self.driver = resolve_browser_driver(browser)
         self.browser = self.driver
 
-    def extract_transcript(self, video_url: Optional[str] = None, resolver: Optional[MediaUrlResolver] = None) -> Optional[str]:
+    def extract_transcript(self, video_url: str | None = None, resolver: MediaUrlResolver | None = None) -> str | None:
         if video_url and resolver:
             video_id = resolver._extract_video_id(video_url)
             if video_id:
@@ -28,12 +32,10 @@ class CourseStructureScraper:
         # 3. Fallback to slow DOM scraping
         # If we have a video_url and driver is not currently on it, navigate first
         if video_url and self.driver:
-            try:
+            with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
                 if video_url not in self.driver.navigation.url:
                     Logger.info("Navigating to video page for DOM transcript fallback...")
                     self.driver.navigation.to(video_url)
-            except Exception:
-                pass
 
         # Wait up to 10 seconds for either the transcript body OR the toggle button to appear
         try:
@@ -41,20 +43,18 @@ class CourseStructureScraper:
                 self.driver.find_element(ExtractorSelectors.TRANSCRIPT_BODY),
                 self.driver.find_element(ExtractorSelectors.TRANSCRIPT_TOGGLE)
             ], 10)
-        except Exception:
+        except (AutomationError, WebDriverException):
             # If neither appear within 10 seconds, it's likely a video with no transcript
             return None
 
         transcript_visible = False
-        try:
+        with contextlib.suppress(AutomationError, WebDriverException):
             containers = self.driver.find_elements(ExtractorSelectors.TRANSCRIPT_CONTAINER)
             if containers and containers[0].is_displayed():
                 transcript_visible = True
-        except Exception:
-            pass
 
         if not transcript_visible:
-            try:
+            with contextlib.suppress(AutomationError, WebDriverException):
                 toggle_btn = self.driver.find_element(ExtractorSelectors.TRANSCRIPT_TOGGLE)
                 if toggle_btn:
                     self.driver.actions.execute_js(
@@ -62,8 +62,6 @@ class CourseStructureScraper:
                     )
                     time.sleep(0.5)
                     self.driver.actions.execute_js("arguments[0].click();", toggle_btn)
-            except Exception:
-                pass
 
         try:
             # Re-fetch container and body and add an explicit wait for the body
@@ -127,19 +125,17 @@ class CourseStructureScraper:
             self.driver.actions.set_script_timeout(30)
             transcript = self.driver.actions.execute_async_js(scroll_script)
             return transcript if transcript else None
-        except Exception:
+        except (AutomationError, WebDriverException):
             return None
 
     def extract_course_structure(self, course_url: str, is_audiobook: bool = False):
         self.driver.navigation.to(course_url)
-        try:
+        with contextlib.suppress(AutomationError, WebDriverException):
             # Wait for either accordion summary buttons or standard video links to load
             self.driver.wait.for_any([
                 self.driver.find_element(ExtractorSelectors.ACCORDION_SUMMARY),
                 self.driver.find_element(ExtractorSelectors.VIDEO_ANCHORS)
             ], 15)
-        except Exception:
-            pass
 
         # Capture landing page title BEFORE any player navigation
         self.course_title = getattr(getattr(self.driver, "navigation", None), "title", "") or ""
@@ -246,7 +242,7 @@ class CourseStructureScraper:
                 return structure
             elif structure and "error" in structure:
                 Logger.error(f"Modern scraper returned error: {structure['error']}. Falling back to player TOC/legacy.")
-        except Exception as e:
+        except (AutomationError, WebDriverException, KeyError, TypeError) as e:
             Logger.warning(f"Modern scraper failed: {e}. Falling back to player TOC/legacy.")
 
         # 2. Check for player / Table of Contents sidebar (common for audiobooks and player-layout courses)
@@ -345,7 +341,7 @@ class CourseStructureScraper:
                 total_chapters = len(toc_structure.get("Table of Contents", {}).get("Videos", []))
                 Logger.success(f"Successfully scraped {total_chapters} chapters from player Table of Contents.")
                 return toc_structure
-        except Exception as te:
+        except (AutomationError, WebDriverException, KeyError, TypeError) as te:
             Logger.debug(f"Player TOC fallback check failed: {te}")
 
         # 3. Fallback to legacy scraper (expects static list)
@@ -429,5 +425,5 @@ class ExtractorService(CourseStructureScraper):
         super().__init__(browser)
         self.resolver = MediaUrlResolver(browser)
 
-    def extract_m3u8_url(self, video_url: str, timeout: int = 45) -> Optional[str]:
+    def extract_m3u8_url(self, video_url: str, timeout: int = 45) -> str | None:
         return self.resolver.resolve_m3u8_url(video_url, timeout)

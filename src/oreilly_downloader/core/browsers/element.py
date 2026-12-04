@@ -1,5 +1,7 @@
-from typing import Optional, Any
+from typing import Any, Optional
+
 from .locator import Locator
+
 
 class Element:
     def __init__(self, browser, locator: Locator, parent: Optional["Element"] = None, cached_handle: Any = None):
@@ -35,7 +37,7 @@ class Element:
     def is_displayed(self) -> bool:
         return self.browser.actions.is_displayed(self)
 
-    def get_attribute(self, name: str) -> Optional[str]:
+    def get_attribute(self, name: str) -> str | None:
         return self.browser.actions.get_attribute(self, name)
 
     @property

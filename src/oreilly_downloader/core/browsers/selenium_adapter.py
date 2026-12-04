@@ -1,20 +1,23 @@
-import time
 import contextlib
 import sys
-from typing import List, Dict, Any, Optional
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
+import time
+from typing import Any
+
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    ElementNotInteractableException,
+    NoSuchElementException,
+    StaleElementReferenceException,
+    WebDriverException,
+)
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.common.action_chains import ActionChains
-from selenium.common.exceptions import (
-    StaleElementReferenceException,
-    NoSuchElementException,
-    ElementClickInterceptedException,
-    ElementNotInteractableException
-)
-from .exceptions import NavigationError, InteractionError, WaitTimeout
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
 from .element import Element
+from .exceptions import InteractionError, NavigationError, WaitTimeout
 from .locator import Locator
 
 STRATEGY_MAP = {
@@ -51,10 +54,8 @@ class SeleniumNavigation:
         except Exception as e:
             raise NavigationError(f"Error executing inside frame scope: {e}") from e
         finally:
-            try:
+            with contextlib.suppress(WebDriverException):
                 self._driver.switch_to.default_content()
-            except Exception:
-                pass
 
     @property
     def url(self) -> str:
@@ -110,7 +111,7 @@ class SeleniumActions:
         element.cached_handle = context
         return context
 
-    def _resolve_all_handles(self, element: Element) -> List[Any]:
+    def _resolve_all_handles(self, element: Element) -> list[Any]:
         context = self._driver
         if element.parent is not None:
             context = self._resolve_raw_handle(element.parent)
@@ -146,7 +147,7 @@ class SeleniumActions:
         except Exception as e:
             raise InteractionError(f"Failed to resolve elements: {e}") from e
 
-    def _execute_with_retry(self, element: Optional[Element], action_fn, *args, **kwargs):
+    def _execute_with_retry(self, element: Element | None, action_fn, *args, **kwargs):
         last_exc = None
         transient_exceptions = (
             StaleElementReferenceException,
@@ -171,22 +172,19 @@ class SeleniumActions:
                     for arg in args:
                         if isinstance(arg, Element):
                             self._clear_cache(arg)
-                    for k, v in kwargs.items():
+                    for v in kwargs.values():
                         if isinstance(v, Element):
                             self._clear_cache(v)
                     if attempt < 2:
                         time.sleep(0.1 * (2 ** attempt))
                     continue
-                raise e
+                raise
         if last_exc:
             raise last_exc
 
     def _ensure_actionable(self, raw_el: Any):
         # 1. Attached check
-        try:
-            _ = raw_el.tag_name
-        except StaleElementReferenceException:
-            raise
+        _ = raw_el.tag_name
 
         # 2. Visible check
         if not raw_el.is_displayed():
@@ -197,7 +195,7 @@ class SeleniumActions:
             raise ElementNotInteractableException("Element is not enabled")
 
         # 4. Stability check (position stability check)
-        try:
+        with contextlib.suppress(WebDriverException, AttributeError):
             loc1 = raw_el.location
             size1 = raw_el.size
             time.sleep(0.02)
@@ -205,8 +203,6 @@ class SeleniumActions:
             size2 = raw_el.size
             if loc1 != loc2 or size1 != size2:
                 raise ElementNotInteractableException("Element is not stable (moving/resizing)")
-        except Exception:
-            pass
 
     def click(self, element: Element, force: bool = False):
         def _action(raw_el):
@@ -223,8 +219,8 @@ class SeleniumActions:
                 return
             except StaleElementReferenceException:
                 raise
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Fall through to Strategy 2
 
             # Strategy 2: ActionChains Hover & Click
             try:
@@ -232,8 +228,8 @@ class SeleniumActions:
                 return
             except StaleElementReferenceException:
                 raise
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Fall through to Strategy 3
 
             # Strategy 3: JS fallback click
             try:
@@ -255,26 +251,22 @@ class SeleniumActions:
 
             # Strategy 1: Standard focus, clear & type
             try:
-                try:
+                with contextlib.suppress(WebDriverException):
                     raw_el.click()
-                except Exception:
-                    pass
                 raw_el.clear()
                 raw_el.send_keys(text)
                 if raw_el.get_attribute("value") == text:
                     return
             except StaleElementReferenceException:
                 raise
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Fall through to Strategy 2
 
             # Strategy 2: Keyboard emulation (Control+A, Backspace, Type)
             try:
                 cmd_ctrl = Keys.COMMAND if sys.platform == "darwin" else Keys.CONTROL
-                try:
+                with contextlib.suppress(WebDriverException):
                     raw_el.click()
-                except Exception:
-                    pass
                 raw_el.send_keys(cmd_ctrl + "a")
                 raw_el.send_keys(Keys.BACKSPACE)
                 raw_el.send_keys(text)
@@ -282,8 +274,8 @@ class SeleniumActions:
                     return
             except StaleElementReferenceException:
                 raise
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Fall through to Strategy 3
 
             # Strategy 3: JS value setting & event dispatch (with focus and blur)
             try:
@@ -299,8 +291,8 @@ class SeleniumActions:
                     return
             except StaleElementReferenceException:
                 raise
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Fall through to assertion check
 
             # Fallback assertion check
             if raw_el.get_attribute("value") != text:
@@ -335,7 +327,7 @@ class SeleniumActions:
         except Exception as e:
             raise InteractionError(f"Failed to check visibility: {e}") from e
 
-    def get_attribute(self, element: Element, name: str) -> Optional[str]:
+    def get_attribute(self, element: Element, name: str) -> str | None:
         try:
             return self._execute_with_retry(element, lambda el: el.get_attribute(name))
         except Exception as e:
@@ -381,8 +373,8 @@ class SeleniumWait:
                     return raw_el
             except StaleElementReferenceException:
                 self.browser.actions._clear_cache(element)
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Keep polling until timeout
             return False
 
         try:
@@ -446,9 +438,9 @@ class SeleniumWait:
                 if isinstance(cause, (NoSuchElementException, StaleElementReferenceException)):
                     self.browser.actions._clear_cache(element)
                     return True
-                raise ie
-            except Exception as e:
-                raise e
+                raise
+            except Exception:
+                raise
             return False
 
         try:
@@ -481,7 +473,7 @@ class SeleniumWait:
             f"Timed out waiting for element attribute '{attr}={value}'"
         )
 
-    def for_any(self, elements: List[Element], timeout: float = 15) -> Element:
+    def for_any(self, elements: list[Element], timeout: float = 15) -> Element:
         def check_any(d):
             for element in elements:
                 try:
@@ -491,8 +483,8 @@ class SeleniumWait:
                         return element
                 except StaleElementReferenceException:
                     self.browser.actions._clear_cache(element)
-                except Exception:
-                    pass
+                except (WebDriverException, InteractionError):
+                    pass  # Try next element or keep polling
             return False
 
         try:
@@ -519,8 +511,8 @@ class SeleniumWait:
                     return True
             except StaleElementReferenceException:
                 self.browser.actions._clear_cache(element)
-            except Exception:
-                pass
+            except (WebDriverException, InteractionError):
+                pass  # Keep polling until child count is reached
             return False
 
         try:
@@ -534,7 +526,7 @@ class SeleniumCookies:
         self.browser = browser
         self._driver = driver
 
-    def get_all(self) -> List[Dict[str, Any]]:
+    def get_all(self) -> list[dict[str, Any]]:
         try:
             return self._driver.get_cookies()
         except Exception as e:

@@ -1,18 +1,21 @@
+import contextlib
+import json
 import os
 import re
-import json
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, Any
 from dataclasses import dataclass
+from typing import Any
+
 import requests
 
 from .browsers import Logger
+from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
 from .course_scraper import CourseStructureScraper
-from .media_resolver import MediaUrlResolver
 from .downloader import DownloaderService
 from .epub import BookDownloaderService
-from .models import Course, build_course
+from .media_resolver import MediaUrlResolver
+from .models import build_course
 from .utils import PathManager
 
 
@@ -25,7 +28,7 @@ class ExecutionContext:
     resolver: MediaUrlResolver
     downloader: DownloaderService
     book_dl: BookDownloaderService
-    ks: Optional[str] = None
+    ks: str | None = None
 
 
 class ContentStrategy(ABC):
@@ -34,11 +37,10 @@ class ContentStrategy(ABC):
     def can_handle(
         self,
         url: str,
-        session: Optional[requests.Session] = None,
-        driver: Optional[Any] = None,
+        session: requests.Session | None = None,
+        driver: Any | None = None,
     ) -> bool:
         """Returns True if this strategy can handle the given URL/target."""
-        pass
 
     @abstractmethod
     def handle(
@@ -48,7 +50,6 @@ class ContentStrategy(ABC):
         context: ExecutionContext,
     ) -> bool:
         """Executes the content download strategy. Returns True on success, False or raises on failure."""
-        pass
 
 
 class BookStrategy(ContentStrategy):
@@ -56,8 +57,8 @@ class BookStrategy(ContentStrategy):
     def can_handle(
         self,
         url: str,
-        session: Optional[requests.Session] = None,
-        driver: Optional[Any] = None,
+        session: requests.Session | None = None,
+        driver: Any | None = None,
     ) -> bool:
         lower_url = url.lower()
         if "/videos/" in lower_url or "/course/" in lower_url or "/audiobooks/" in lower_url:
@@ -78,21 +79,22 @@ class BookStrategy(ContentStrategy):
                     data = resp.json()
                     if "files" in data:
                         return True
-            except Exception as e:
+            except (requests.RequestException, ValueError) as e:
                 Logger.debug(f"EPUB API probe failed for {url}: {e}")
 
         if driver is not None:
-            try:
+            with contextlib.suppress(AutomationError, AttributeError, re.error):
                 title = getattr(getattr(driver, "navigation", None), "title", "") or ""
                 if isinstance(title, str) and re.search(r'[\(\[]book[\)\]]', title, re.IGNORECASE):
                     return True
-            except Exception:
-                pass
 
-        if "/library/view/" in lower_url and "video" not in lower_url and "audio" not in lower_url and session is None and driver is None:
-            return True
-
-        return False
+        return (
+            "/library/view/" in lower_url
+            and "video" not in lower_url
+            and "audio" not in lower_url
+            and session is None
+            and driver is None
+        )
 
     def handle(
         self,
@@ -114,22 +116,18 @@ class CourseStrategy(ContentStrategy):
     def can_handle(
         self,
         url: str,
-        session: Optional[requests.Session] = None,
-        driver: Optional[Any] = None,
+        session: requests.Session | None = None,
+        driver: Any | None = None,
     ) -> bool:
         lower_url = url.lower()
         if "/course/" in lower_url:
             return True
         if driver is not None:
-            try:
+            with contextlib.suppress(AutomationError, AttributeError, re.error):
                 title = getattr(getattr(driver, "navigation", None), "title", "") or ""
                 if isinstance(title, str) and re.search(r'\[video\]', title, re.IGNORECASE):
                     return True
-            except Exception:
-                pass
-        if "/videos/" in lower_url:
-            return True
-        return False
+        return "/videos/" in lower_url
 
     def handle(
         self,
@@ -177,8 +175,8 @@ class AudiobookStrategy(ContentStrategy):
     def can_handle(
         self,
         url: str,
-        session: Optional[requests.Session] = None,
-        driver: Optional[Any] = None,
+        session: requests.Session | None = None,
+        driver: Any | None = None,
     ) -> bool:
         lower_url = url.lower()
         if "/books/" in lower_url:
@@ -188,7 +186,7 @@ class AudiobookStrategy(ContentStrategy):
             return True
 
         if driver is not None:
-            try:
+            with contextlib.suppress(AutomationError, AttributeError, re.error):
                 title = getattr(getattr(driver, "navigation", None), "title", "") or ""
                 if isinstance(title, str) and re.search(r'[\(\[](video|book)[\)\]]', title, re.IGNORECASE):
                     return False
@@ -211,8 +209,6 @@ class AudiobookStrategy(ContentStrategy):
                     is_audio_dom = driver.actions.execute_js(audio_script)
                     if is_audio_dom is True:
                         return True
-            except Exception:
-                pass
         return False
 
     def handle(
@@ -258,7 +254,7 @@ class AudiobookStrategy(ContentStrategy):
 class StrategyDispatcher:
     """Dispatches download requests to the registered strategy (Open/Closed Principle)."""
     def __init__(self):
-        self._strategies: Dict[str, ContentStrategy] = {
+        self._strategies: dict[str, ContentStrategy] = {
             "book": BookStrategy(),
             "course": CourseStrategy(),
             "audiobook": AudiobookStrategy(),
@@ -288,8 +284,8 @@ class StrategyDispatcher:
     def detect_content_type(
         self,
         url: str,
-        session: Optional[requests.Session] = None,
-        driver: Optional[Any] = None,
+        session: requests.Session | None = None,
+        driver: Any | None = None,
     ) -> str:
         """Autodetects content type by querying registered strategies in priority order (OCP)."""
         # Prioritize audiobook -> book -> course

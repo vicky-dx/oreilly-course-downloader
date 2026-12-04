@@ -1,15 +1,17 @@
-from .browsers import Logger
-import re
-import os
-import subprocess
-import time
-import threading
-from colorama import init, Fore
-from tqdm import tqdm
-from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any, Union
 import concurrent.futures
 import json
+import os
+import re
+import subprocess
+import threading
+import time
+from abc import ABC, abstractmethod
+from typing import Any
+
+from colorama import init
+from tqdm import tqdm
+
+from .browsers import Logger
 from .models import Course, Video
 from .utils import PathManager
 
@@ -77,7 +79,7 @@ class ProgressReporter:
         try:
             h, m, s = time_str.split(":")
             return int(h) * 3600 + int(m) * 60 + float(s)
-        except Exception:
+        except ValueError:
             return 0.0
 
     def process_line(self, line: str, attempt: int):
@@ -133,14 +135,14 @@ class TranscriptSaver:
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(transcript)
-        except Exception as e:
+        except OSError as e:
             Logger.error(f" Failed to save transcript: {e}")
 
 
 class DlqReporter:
     """Encapsulates Dead Letter Queue serialization and reporting (SRP)."""
     @staticmethod
-    def write_report(failed_items: List[Dict[str, Any]], course_dir: str, is_audio_only: bool = False) -> None:
+    def write_report(failed_items: list[dict[str, Any]], course_dir: str, is_audio_only: bool = False) -> None:
         if failed_items:
             dlq_path = os.path.join(course_dir, "failed_downloads.json")
             try:
@@ -148,7 +150,7 @@ class DlqReporter:
                     json.dump(failed_items, f, indent=2)
                 Logger.warning(f"{len(failed_items)} items failed to process/download.")
                 Logger.warning(f"Dead Letter Queue (DLQ) log exported to: {dlq_path}")
-            except Exception as e:
+            except (OSError, TypeError) as e:
                 Logger.error(f"{len(failed_items)} items failed to process/download (Failed to write DLQ log: {e})")
         else:
             media_name = "audiobook chapters" if is_audio_only else "course videos"
@@ -160,7 +162,7 @@ class DownloaderService:
         self,
         output_dir: str = "downloads",
         ffmpeg_path: str = "ffmpeg",
-        ffmpeg_runner: Optional[IFFmpegRunner] = None,
+        ffmpeg_runner: IFFmpegRunner | None = None,
     ):
         self.output_dir = output_dir
         self.ffmpeg_path = ffmpeg_path
@@ -221,8 +223,8 @@ class DownloaderService:
                     last_error = error_lines[-1] if error_lines else "Unknown error"
                     Logger.error(f"Attempt {attempt} failed: {last_error}")
 
-                except Exception as e:
-                    Logger.error(f"Exception on attempt {attempt}: {str(e)}")
+                except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+                    Logger.error(f"Exception on attempt {attempt}: {e!s}")
 
                 retry_policy.wait(attempt)
 
@@ -251,7 +253,7 @@ class DownloaderService:
         resolver,
         config,
         is_audio_only: bool = False,
-    ) -> Optional[tuple]:
+    ) -> tuple | None:
         """Handles extraction and immediate download of a single video/audio. Returns Tuple if active action taken."""
         vid_file, txt_file = PathManager.get_video_paths(
             course_dir, mod_idx, module_title, less_idx, lesson_title, vid_idx, video.title, is_audio_only
@@ -272,7 +274,7 @@ class DownloaderService:
                     video.transcript = scraper.extract_transcript(video.url, resolver)
                     if video.transcript:
                         self.save_transcript(video.transcript, txt_file)
-                        Logger.success(f"Transcript extracted.")
+                        Logger.success("Transcript extracted.")
                 else:
                     Logger.warning(f"Skipping {video.title} (video and transcript already exist)")
                 return None
@@ -284,15 +286,15 @@ class DownloaderService:
 
         if config.transcripts_only:
             if is_audio_only:
-                Logger.error(f"Transcripts-only mode is not applicable for audiobooks.")
+                Logger.error("Transcripts-only mode is not applicable for audiobooks.")
                 return ("error", video, "Transcripts not supported for audiobooks")
             video.transcript = scraper.extract_transcript(video.url, resolver)
             if video.transcript:
                 self.save_transcript(video.transcript, txt_file)
-                Logger.success(f"Transcript extracted.")
+                Logger.success("Transcript extracted.")
                 return None
             else:
-                Logger.error(f"No transcript available.")
+                Logger.error("No transcript available.")
                 return ("error", video, "No transcript available")
         else:
             # Extracting the m3u8 url using our decoupled resolver (tries API first, then falls back to sniffer)
@@ -308,7 +310,7 @@ class DownloaderService:
                 future = executor.submit(self.download_video, m3u8, vid_file)
                 return (future, video, vid_file)
             else:
-                Logger.error(f"No m3u8 found.")
+                Logger.error("No m3u8 found.")
                 return ("error", video, "Could not resolve M3U8 stream URL")
 
     def download_course(
@@ -316,10 +318,10 @@ class DownloaderService:
         course: Course,
         scraper,
         resolver,
-        config: Optional[Any] = None,
+        config: Any | None = None,
         course_dir: str = "",
         is_audio_only: bool = False,
-        options: Optional[Any] = None,
+        options: Any | None = None,
     ):
         """Iterates through the course structure and dispatches video processing with a bounded queue."""
         download_opts = options or config
@@ -350,12 +352,12 @@ class DownloaderService:
                                 "path": vid_file,
                                 "error": "ffmpeg download failed"
                             })
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - collect worker failure into DLQ
                         failed_items.append({
                             "title": video.title,
                             "url": video.url,
                             "path": vid_file,
-                            "error": f"Exception: {str(e)}"
+                            "error": f"Exception: {e!s}"
                         })
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:

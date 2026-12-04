@@ -1,5 +1,6 @@
 from .browsers.locator import Locator
 
+
 class LoginSelectors:
     SIGN_IN_BUTTONS = Locator.xpath(
         "//a[contains(@href, 'login') or contains(translate(text(), 'SIGN', 'sign'), 'sign in')]"

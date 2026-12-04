@@ -1,17 +1,18 @@
-import os
+from collections.abc import Callable
+
 import requests
-from typing import Optional, Callable, Any
 from colorama import Fore
 
+from .auth import AuthService, HeadlessAutoLoginFailed, authenticate_session
 from .browsers import BrowserFactory, IBrowser, Logger
-from .auth import AuthService, authenticate_session, HeadlessAutoLoginFailed
+from .browsers.exceptions import AutomationError
 from .config import DownloaderConfig
 from .course_scraper import CourseStructureScraper
-from .media_resolver import MediaUrlResolver
 from .downloader import DownloaderService
 from .epub import BookDownloaderService
-from .utils import SanityUtils, sync_browser_cookies, ensure_headless_if_no_display
+from .media_resolver import MediaUrlResolver
 from .strategies import ExecutionContext, StrategyDispatcher
+from .utils import SanityUtils, ensure_headless_if_no_display, sync_browser_cookies
 
 
 class CourseOrchestrator:
@@ -20,9 +21,9 @@ class CourseOrchestrator:
     def __init__(
         self,
         config: DownloaderConfig,
-        browser_factory_create: Optional[Callable[..., IBrowser]] = None,
-        auth_service_cls: Optional[Callable[..., AuthService]] = None,
-        auth_handler: Optional[Callable[..., bool]] = None,
+        browser_factory_create: Callable[..., IBrowser] | None = None,
+        auth_service_cls: Callable[..., AuthService] | None = None,
+        auth_handler: Callable[..., bool] | None = None,
     ):
         self.config = config
         self._browser_factory_create = browser_factory_create or BrowserFactory.create
@@ -66,7 +67,7 @@ class CourseOrchestrator:
                             ],
                             border_color=Fore.YELLOW,
                         )
-        except Exception as e:
+        except (OSError, ValueError, KeyError) as e:
             Logger.debug(f"Failed to check active trial status in CourseOrchestrator: {e}")
 
         if not self.config.url and not self.config.manual_login and not self.config.auto_signup:
@@ -92,7 +93,7 @@ class CourseOrchestrator:
             except (RuntimeError, FileNotFoundError) as be:
                 Logger.error(f"Browser initialization failed: {be}")
                 return False
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - top-level browser start boundary
                 Logger.error(f"Unexpected error starting browser: {e}")
                 return False
 
@@ -156,13 +157,16 @@ class CourseOrchestrator:
                 # Pre-navigate driver to target URL so that DOM headers and metadata are loaded for autodetection
                 try:
                     current_url = getattr(getattr(driver, "navigation", None), "url", "") or ""
-                    if isinstance(current_url, str) and current_url.startswith(("http://", "https://")):
-                        if current_url.rstrip("/") != self.config.url.rstrip("/"):
+                    if (
+                        isinstance(current_url, str)
+                        and current_url.startswith(("http://", "https://"))
+                        and current_url.rstrip("/") != self.config.url.rstrip("/")
+                    ):
                             Logger.info(f"Navigating to {self.config.url}...")
                             driver.navigation.to(self.config.url)
                             import time
                             time.sleep(2)
-                except Exception as nav_e:
+                except (AutomationError, AttributeError, OSError) as nav_e:
                     Logger.debug(f"Pre-navigation in CourseOrchestrator failed: {nav_e}")
 
                 dispatcher = StrategyDispatcher()

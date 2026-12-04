@@ -1,6 +1,8 @@
+import contextlib
 import re
-import time
 import sys
+import time
+
 from colorama import Fore, Style
 from tqdm import tqdm
 
@@ -31,8 +33,9 @@ class Logger:
     def enable_debug_logging(cls, log_path: str = "downloader.log"):
         """Enables output mirroring to a disk log file."""
         try:
-            cls._log_file = open(log_path, "a", encoding="utf-8")
-        except Exception:
+            from pathlib import Path
+            cls._log_file = Path(log_path).open("a", encoding="utf-8")  # noqa: SIM115
+        except OSError:
             pass
 
     @classmethod
@@ -42,13 +45,11 @@ class Logger:
         tqdm.write(text, file=file or sys.stdout, end=end)
         
         if cls._log_file:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 clean_text = _strip_ansi(text)
                 timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
                 cls._log_file.write(f"[{timestamp}] {clean_text}{end}")
                 cls._log_file.flush()
-            except Exception:
-                pass
 
     @classmethod
     def _log(cls, msg: str, color: str, prefix: str = "", icon: str = ""):
@@ -77,14 +78,11 @@ class Logger:
     def debug(cls, msg: str, prefix: str = ""):
         """Logs a debug message to the disk log file only (bypassing console output)."""
         if cls._log_file:
-            try:
-                import time
+            with contextlib.suppress(OSError, ValueError):
                 pref_str = f"[{prefix}] " if prefix else ""
                 timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
                 cls._log_file.write(f"[{timestamp}] [DEBUG] {pref_str}{msg}\n")
                 cls._log_file.flush()
-            except Exception:
-                pass
 
     @classmethod
     def banner(cls):

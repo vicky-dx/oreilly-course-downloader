@@ -1,9 +1,11 @@
-from .browsers import Logger
-import os
-import json
 import datetime
+import json
+import os
 import random
-from typing import Optional, Dict, Any
+from typing import Any
+
+from .browsers import Logger
+
 
 class GmailTrickState:
     def get_unused_random_index(self) -> int:
@@ -46,7 +48,7 @@ class GmailTrickState:
 
         self.output_dir = output_dir
         self.state_file = os.path.join(output_dir, "signup_state.json")
-        self.state: Dict[str, Any] = {
+        self.state: dict[str, Any] = {
             "base_email": None,
             "next_index": 0,
             "history": []
@@ -58,7 +60,7 @@ class GmailTrickState:
             try:
                 with open(self.state_file, "r", encoding="utf-8") as f:
                     self.state = json.load(f)
-            except Exception as e:
+            except (OSError, json.JSONDecodeError) as e:
                 Logger.debug(f"Failed to load signup_state.json: {e}")
 
     def save(self):
@@ -66,10 +68,10 @@ class GmailTrickState:
         try:
             with open(self.state_file, "w", encoding="utf-8") as f:
                 json.dump(self.state, f, indent=2)
-        except Exception as e:
+        except (OSError, TypeError) as e:
             Logger.debug(f"Failed to save signup_state.json: {e}")
 
-    def get_base_email(self) -> Optional[str]:
+    def get_base_email(self) -> str | None:
         return self.state.get("base_email")
 
     def set_base_email(self, email: str):
@@ -83,7 +85,7 @@ class GmailTrickState:
         self.state["next_index"] = self.get_next_index() + 1
         self.save()
 
-    def add_history(self, email: str, index: int, status: str, password: Optional[str] = None):
+    def add_history(self, email: str, index: int, status: str, password: str | None = None):
         if "history" not in self.state:
             self.state["history"] = []
         entry = {
@@ -100,7 +102,7 @@ class GmailTrickState:
         self.state["history"].append(entry)
         self.save()
 
-    def get_active_valid_trial(self, base_email: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    def get_active_valid_trial(self, base_email: str | None = None) -> dict[str, Any] | None:
         """Returns the valid active trial account from history if present and not expired."""
         history = self.state.get("history", [])
         success_entries = [h for h in history if h.get("status") == "success"]
@@ -157,8 +159,7 @@ def get_dot_variation(email: str, index: int) -> str:
     result = []
     for i in range(n):
         result.append(normalized_local[i])
-        if i < n - 1:
-            if (idx >> i) & 1:
-                result.append(".")
+        if i < n - 1 and (idx >> i) & 1:
+            result.append(".")
                 
     return "".join(result) + "@" + domain

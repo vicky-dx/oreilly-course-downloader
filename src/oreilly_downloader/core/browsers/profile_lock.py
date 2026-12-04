@@ -1,28 +1,30 @@
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
 import time
-from typing import Iterable, List, Optional, Tuple
+from collections.abc import Iterable
+
 from colorama import Fore
 
-from .logger import Logger
 from ..utils import SanityUtils
+from .logger import Logger
 
-CHROME_LOCK_FILES: Tuple[str, ...] = (
+CHROME_LOCK_FILES: tuple[str, ...] = (
     "lockfile",
     "SingletonLock",
     "SingletonCookie",
     "SingletonSocket",
 )
 
-FIREFOX_LOCK_FILES: Tuple[str, ...] = (
+FIREFOX_LOCK_FILES: tuple[str, ...] = (
     "parent.lock",
     ".parentlock",
     "lock",
 )
 
-_BROWSER_BIN_MARKERS: Tuple[str, ...] = (
+_BROWSER_BIN_MARKERS: tuple[str, ...] = (
     "chrome",
     "chromium",
     "chromedriver",
@@ -48,18 +50,18 @@ class ProfileLockCleaner:
         return any(marker in lower_cmd for marker in _BROWSER_BIN_MARKERS)
 
     @staticmethod
-    def find_locking_pids(profile_dir: str) -> List[int]:
+    def find_locking_pids(profile_dir: str) -> list[int]:
         """Finds active browser/driver PIDs referencing profile_dir without requiring external tools on Linux."""
         if not profile_dir:
             return []
 
         current_pid = os.getpid()
         parent_pid = os.getppid() if hasattr(os, "getppid") else -1
-        pids: List[int] = []
+        pids: list[int] = []
 
         if os.name == "nt":
             prof_name = os.path.basename(os.path.abspath(profile_dir)).replace("'", "''")
-            try:
+            with contextlib.suppress(subprocess.SubprocessError, OSError):
                 cmd = (
                     'powershell -NoProfile -Command "'
                     "Get-CimInstance Win32_Process | "
@@ -73,13 +75,11 @@ class ProfileLockCleaner:
                         pid = int(line)
                         if pid not in (current_pid, parent_pid):
                             pids.append(pid)
-            except Exception:
-                pass
             return sorted(set(pids))
 
         # Pure-Python /proc scan on Linux (works in minimal containers without lsof/ps)
         if os.path.isdir("/proc"):
-            try:
+            with contextlib.suppress(OSError):
                 for entry in os.listdir("/proc"):
                     if not entry.isdigit():
                         continue
@@ -97,12 +97,10 @@ class ProfileLockCleaner:
                             pids.append(pid)
                     except (OSError, PermissionError):
                         continue
-            except Exception:
-                pass
 
         # Fallback for macOS / BSD or open directory descriptors via lsof if installed
         if not pids and os.path.exists(profile_dir) and shutil.which("lsof"):
-            try:
+            with contextlib.suppress(subprocess.SubprocessError, OSError):
                 output = subprocess.check_output(
                     ["lsof", "-t", profile_dir],
                     text=True,
@@ -115,13 +113,11 @@ class ProfileLockCleaner:
                         pid = int(line)
                         if pid not in (current_pid, parent_pid):
                             pids.append(pid)
-            except Exception:
-                pass
 
         return sorted(set(pids))
 
     @staticmethod
-    def kill_zombie_processes(profile_dir: str, timeout: float = 2.0) -> List[int]:
+    def kill_zombie_processes(profile_dir: str, timeout: float = 2.0) -> list[int]:
         """Terminates lingering browser/driver processes associated with profile_dir."""
         pids = ProfileLockCleaner.find_locking_pids(profile_dir)
         if not pids:
@@ -129,15 +125,14 @@ class ProfileLockCleaner:
 
         if os.name == "nt":
             for pid in pids:
-                try:
+                with contextlib.suppress(subprocess.SubprocessError, OSError):
                     subprocess.run(
                         ["taskkill", "/F", "/PID", str(pid)],
+                        check=False,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         timeout=5,
                     )
-                except Exception:
-                    pass
             return pids
 
         for pid in pids:
@@ -172,7 +167,7 @@ class ProfileLockCleaner:
         return pids
 
     @staticmethod
-    def find_lock_files(profile_dir: str, lock_names: Iterable[str] = CHROME_LOCK_FILES) -> List[str]:
+    def find_lock_files(profile_dir: str, lock_names: Iterable[str] = CHROME_LOCK_FILES) -> list[str]:
         """Returns existing lock file paths (including broken symlinks via os.path.lexists)."""
         if not profile_dir:
             return []
@@ -184,7 +179,7 @@ class ProfileLockCleaner:
         return found
 
     @staticmethod
-    def remove_lock_files(profile_dir: str, lock_names: Iterable[str] = CHROME_LOCK_FILES) -> List[str]:
+    def remove_lock_files(profile_dir: str, lock_names: Iterable[str] = CHROME_LOCK_FILES) -> list[str]:
         """Removes lock files/symlinks from profile_dir and returns paths that were removed."""
         removed = []
         for path in ProfileLockCleaner.find_lock_files(profile_dir, lock_names):
@@ -217,7 +212,7 @@ class ProfileLockCleaner:
         ProfileLockCleaner.remove_lock_files(profile_dir, lock_names)
         try:
             shutil.rmtree(profile_dir, ignore_errors=True)
-        except Exception as e:
+        except OSError as e:
             Logger.error(f" Could not fully clear session folder: {e}")
 
     @staticmethod
@@ -248,7 +243,7 @@ class ProfileLockCleaner:
         profile_dir: str,
         browser_name: str = "Chrome",
         headless: bool = True,
-        had_locking_pids: Optional[List[int]] = None,
+        had_locking_pids: list[int] | None = None,
     ) -> Exception:
         """Diagnoses browser launch failures accurately instead of blaming profile locks unconditionally."""
         err_msg = str(exception)
