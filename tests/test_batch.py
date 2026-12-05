@@ -466,5 +466,52 @@ def test_batch_processor_refreshes_expired_ks_between_items(tmp_path):
         assert mock_resolver_cls.return_value.ks == "ks-refreshed"
 
 
+def test_batch_processor_does_not_loop_reauth_when_ks_unavailable(tmp_path):
+    batch_file = tmp_path / "urls.txt"
+    batch_file.write_text(
+        "https://learning.oreilly.com/library/view/-/9781098166298/\n"
+        "https://learning.oreilly.com/library/view/-/9781098146887/\n"
+        "https://learning.oreilly.com/library/view/-/9781836641933/\n",
+        encoding="utf-8",
+    )
+
+    config = DownloaderConfig(
+        url=None,
+        output_dir=str(tmp_path),
+        cooling_period=0,
+        email="user@example.com",
+        password="secret",
+    )
+
+    mock_bm = MagicMock()
+    mock_driver = MagicMock()
+    mock_driver.cookies.get_all.return_value = []
+    mock_bm.start.return_value = mock_driver
+
+    with patch("oreilly_downloader.core.batch.BrowserFactory.create", return_value=mock_bm), \
+         patch("oreilly_downloader.core.batch.AuthService") as mock_auth_cls, \
+         patch("oreilly_downloader.core.batch.authenticate_session", return_value=True), \
+         patch("oreilly_downloader.core.batch.detect_content_type", return_value="book"), \
+         patch("oreilly_downloader.core.batch.CourseStructureScraper"), \
+         patch("oreilly_downloader.core.batch.MediaUrlResolver"), \
+         patch("oreilly_downloader.core.batch.DownloaderService"), \
+         patch("oreilly_downloader.core.batch.BookDownloaderService") as mock_book_cls:
+
+        mock_auth = mock_auth_cls.return_value
+        mock_auth.driver = mock_driver
+        mock_auth.fresh_login_performed = True
+        mock_auth.get_ks.return_value = None
+        mock_book_cls.return_value.download_book.return_value = True
+
+        processor = BatchProcessor(config, batch_file_path=str(batch_file))
+        results = processor.run()
+
+        assert len(results) == 3
+        assert all(r.success for r in results)
+        mock_auth.logout.assert_not_called()
+        mock_auth.get_ks.assert_called_once()
+
+
+
 
 

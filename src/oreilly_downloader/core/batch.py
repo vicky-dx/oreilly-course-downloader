@@ -184,6 +184,7 @@ class BatchProcessor:
                 if not self.config.manual_login:
                     Logger.info("Extracting active Kaltura Session (ks) token for batch...")
                     ks = acquire_ks_with_reauth(auth, self.config, session=session)
+                ks_unavailable = ks is None
 
                 # Pre-flight FFmpeg check
                 ffmpeg_path = SanityUtils.get_ffmpeg_path() or "ffmpeg"
@@ -217,7 +218,7 @@ class BatchProcessor:
                     if hasattr(context.scraper, "course_title"):
                         context.scraper.course_title = ""
 
-                    if index > 1 and not self.config.manual_login:
+                    if index > 1 and not self.config.manual_login and not ks_unavailable:
                         ks = acquire_ks_with_reauth(
                             auth,
                             self.config,
@@ -226,6 +227,8 @@ class BatchProcessor:
                         )
                         context.ks = ks
                         context.resolver.ks = ks
+                        if ks is None:
+                            ks_unavailable = True
 
                     try:
                         # Navigate driver to target URL if not already there, so DOM header and contentIcon are loaded
