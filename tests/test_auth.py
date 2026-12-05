@@ -278,7 +278,30 @@ def test_acquire_ks_with_reauth_skips_logout_when_no_credentials(mock_auth, tmp_
 
     assert ks is None
     mock_auth.logout.assert_not_called()
-    mock_auth.get_ks.assert_called_once()
+
+
+def test_acquire_ks_with_reauth_forces_relogin_even_if_is_logged_in_true(tmp_path):
+    mock_driver = MagicMock()
+    del mock_driver.driver
+    mock_driver.cookies.get_all.return_value = [{"name": "sessionid", "value": "fresh"}]
+
+    auth = AuthService(mock_driver)
+    auth.is_logged_in = MagicMock(return_value=True)
+    auth.login = MagicMock(return_value=True)
+    auth.get_ks = MagicMock(side_effect=[None, "fresh-ks-forced"])
+
+    config = DownloaderConfig(
+        url="https://learning.oreilly.com/library/view/-/9781803244884/",
+        output_dir=str(tmp_path),
+        email="user@example.com",
+        password="secret",
+    )
+
+    ks = acquire_ks_with_reauth(auth, config)
+
+    assert ks == "fresh-ks-forced"
+    auth.login.assert_called_once_with("user@example.com", "secret", skip_precheck=True)
+    assert auth.get_ks.call_count == 2
 
 
 

@@ -112,10 +112,21 @@ class AuthService:
             return False
 
     def logout(self) -> None:
-        """Logs out of O'Reilly and clears browser cookies to discard stale sessions."""
+        """Logs out of O'Reilly and clears browser cookies and storage to discard stale sessions."""
         Logger.info("Logging out and clearing stale session cookies...")
+        self.fresh_login_performed = False
         with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
             self.driver.navigation.to("https://learning.oreilly.com/accounts/logout/")
+
+        with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
+            self.driver.actions.execute_js("localStorage.clear(); sessionStorage.clear();")
+
+        # Clear all cookies across all O'Reilly subdomains when CDP is available
+        with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
+            raw_driver = getattr(self.driver, "_driver", self.driver)
+            if hasattr(raw_driver, "execute_cdp_cmd"):
+                raw_driver.execute_cdp_cmd("Network.clearBrowserCookies", {})
+
         with contextlib.suppress(AutomationError, WebDriverException, AttributeError):
             cookie_mgr = getattr(self.driver, "cookies", None)
             if cookie_mgr is not None and hasattr(cookie_mgr, "clear"):
@@ -282,6 +293,7 @@ class IdentityGenerator:
 def authenticate_session(
     auth: AuthService,
     config: DownloaderConfig,
+    force_relogin: bool = False,
 ) -> bool:
     """Handles the authentication flow either manually, via credentials, or via existing session."""
     if config.auto_signup:
@@ -293,8 +305,8 @@ def authenticate_session(
         active_trial = state.get_active_valid_trial(config.base_email)
         if active_trial:
             Logger.success(f"Active trial account found: {active_trial.get('email')} (Valid until {active_trial.get('expires_at')})")
-            if auth.is_logged_in():
-                Logger.success("Existing session is already authenticated. Skipping auto-signup.")
+            if not force_relogin and auth.is_logged_in():
+                Logger.success("Existing session is already authenticated. Skipping auto-login.")
                 return True
             
             email_cached = active_trial.get("email")
@@ -374,7 +386,7 @@ def authenticate_session(
         return False
 
     if config.email and config.password:
-        if auth.is_logged_in():
+        if not force_relogin and auth.is_logged_in():
             Logger.success("Already logged in. Skipping auto-login.")
             return True
  
@@ -395,7 +407,7 @@ def authenticate_session(
                 return False
         return True
  
-    if not auth.is_logged_in():
+    if force_relogin or not auth.is_logged_in():
         # Check if we have cached active trial credentials to automatically restore the session
         try:
             state = GmailTrickState(config.output_dir)
@@ -497,7 +509,11 @@ def acquire_ks_with_reauth(
     )
     auth.logout()
 
-    reauthenticated = reauth_handler() if reauth_handler is not None else authenticate_session(auth, config)
+    reauthenticated = (
+        reauth_handler()
+        if reauth_handler is not None
+        else authenticate_session(auth, config, force_relogin=True)
+    )
     if not reauthenticated:
         if session is not None:
             session.cookies.clear()
